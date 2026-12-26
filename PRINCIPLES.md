@@ -30,7 +30,8 @@ below); the new ones are in `ref/frontend/`.
    installed. Packages is the catalog of what can be.
    **A key is in Keys.** An integration's token too: its row names the
    integration. The integration's row in Library says what is wrong and
-   links there. It has no token field.
+   links there. It has no token field. One exception: a missing model key
+   can be pasted in the agent form, saved by the same code as in Keys.
    *Follows headlamp: every kind has its own list in one sidebar
    (`ref/frontend/headlamp/frontend/src/components/Sidebar/useSidebarItems.tsx:264-278`).*
 2. **One list, one row.** Every kind uses the same list and the same

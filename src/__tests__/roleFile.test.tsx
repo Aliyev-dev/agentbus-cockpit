@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { Harness, SavedAgent } from '../types';
 import { roleFields, readRoleFile, MAX_ROLE_FILE_BYTES } from '../data/roleFile';
-import { choose, click, flush, openMore, render, selectIn, unmountAll, until } from './helpers';
+import { choose, click, flush, render, selectIn, unmountAll, until } from './helpers';
 import { AgentPackage } from '../data/packages';
 
 afterEach(unmountAll);
@@ -28,7 +28,6 @@ describe('Role file in New agent', () => {
   it('fills only name and description, preserves the selected mode and model, and creates a normal agent', async () => {
     const r = await open();
     await flush();
-    await openMore();
     await click(document.querySelector('[data-mode="copy"]'));
     const model = field('model');
     await act(async () => {
@@ -52,7 +51,6 @@ describe('Role file in New agent', () => {
     } as Harness;
     const r = await open(undefined, { loadHarnesses: async () => [...harnesses, codex] });
     await flush();
-    await openMore();
     expect(field('name').value).toBe('Claude Code');
     await pick('---\nname: Release reviewer\ndescription: Reads the changes\n---');
     await until(() => field('name').value === 'Release reviewer', 'loaded role');
@@ -81,7 +79,6 @@ describe('Role file in New agent', () => {
       readPackage: () => new Promise((resolve) => { finish = resolve; }),
     });
     await flush();
-    await openMore();
     await choose(document, 'from', `package:${pkg.package}`);
     expect(roleButton().disabled).toBe(true);
     expect(saveButton().disabled).toBe(true);
@@ -104,7 +101,6 @@ describe('Role file in New agent', () => {
   it('keeps package selection unavailable during a role read, and supports it afterwards', async () => {
     const r = await open(undefined, { loadPackages: async () => [pkg], readPackage: async () => pkg });
     await flush();
-    await openMore();
     const original = FileReader.prototype.readAsText;
     let resume!: () => void;
     const spy = vi.spyOn(FileReader.prototype, 'readAsText').mockImplementationOnce(function (this: FileReader, file) {
@@ -119,11 +115,13 @@ describe('Role file in New agent', () => {
       await until(() => field('name').value === 'File reviewer', 'loaded role before package');
       expect(selectIn(document, 'from')?.disabled).toBe(false);
       await choose(document, 'from', `package:${pkg.package}`);
-      await until(() => field('name').value === 'Package reviewer', 'selected package after role');
-      expect(field('description').value).toBe('Package description');
+      await until(() => field('model').value === 'opus', 'selected package after role');
+      // The file is the person's choice: a package, or a harness, picked after keeps it.
+      expect(field('name').value).toBe('File reviewer');
+      expect(field('description').value).toBe('File description');
       await choose(document, 'from', 'harness:claude');
-      expect(field('name').value).toBe('Claude Code');
-      expect(field('description').value).toBe('');
+      expect(field('name').value).toBe('File reviewer');
+      expect(field('description').value).toBe('File description');
     } finally {
       spy.mockRestore();
       r.unmount();
@@ -137,7 +135,6 @@ describe('Role file in New agent', () => {
       readPackage: () => new Promise((_, reject) => { fail = reject; }),
     });
     await flush();
-    await openMore();
     await choose(document, 'from', `package:${pkg.package}`);
     expect(roleButton().disabled).toBe(true);
     await act(async () => fail(new Error('Package unavailable')));
@@ -152,7 +149,6 @@ describe('Role file in New agent', () => {
   it('unlocks package selection and saving after a role error', async () => {
     const r = await open(undefined, { loadPackages: async () => [pkg], readPackage: async () => pkg });
     await flush();
-    await openMore();
     await pick('---\nname: Invalid\ndescription: 42\n---');
     await until(() => !!document.querySelector('.ad-role [role=alert]'), 'role error');
     expect(selectIn(document, 'from')?.disabled).toBe(false);
@@ -173,7 +169,6 @@ describe('Role file in New agent', () => {
     first.unmount();
     const second = await open();
     await flush();
-    await openMore();
     await act(async () => finish(pkg));
     expect(field('name').value).toBe('Claude Code');
 
@@ -187,7 +182,6 @@ describe('Role file in New agent', () => {
       second.unmount();
       const third = await open();
       await flush();
-      await openMore();
       await act(async () => resume());
       await flush();
       expect(field('name').value).toBe('Claude Code');
@@ -201,7 +195,6 @@ describe('Role file in New agent', () => {
   it('reports invalid files and leaves the form untouched', async () => {
     const r = await open();
     await flush();
-    await openMore();
     const original = field('name').value;
     await pick('---\nname: Broken\ndescription: [not, text]\n---\n');
     await until(() => !!document.querySelector('.agent-form [role=alert]'), 'role error');
@@ -213,7 +206,6 @@ describe('Role file in New agent', () => {
   it('is not offered when editing', async () => {
     const r = await open({ id: 'a', name: 'Existing', harness: 'claude', access: 'subscription' } as SavedAgent);
     await flush();
-    await openMore();
     expect(document.querySelector('input[type=file]')).toBeNull();
     r.unmount();
   });

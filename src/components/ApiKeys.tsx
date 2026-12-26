@@ -9,7 +9,6 @@ import {
   FormLines,
   hasSwitches,
   isStale,
-  keyLine,
   KeyMade,
   KeyNode,
   keyTree,
@@ -28,7 +27,7 @@ import { setLeaveGuard } from '../page';
 import { formatWhen } from '../utils/format';
 import type { FootProps } from './ColumnFoot';
 import { Cost } from './Cost';
-import { Button, FieldLabel, NewButton, SaveReset, Switch } from './Controls';
+import { Button, FieldLabel, NewButton, SaveReset, Seg, Switch } from './Controls';
 import { ConfirmDialog, Dialog, DialogActions } from './Dialog';
 import { AgentIcon, CopyButton, KeyIcon, SignInIcon, Status } from './Icons';
 import { Facts, InfoPanel } from './InfoPanel';
@@ -83,6 +82,28 @@ const WeekCost: React.FC<{ row?: CostRow }> = ({ row }) =>
     <span title={missedWords(row)}>{row.cost_usd === null ? 'not known' : <Cost usd={row.cost_usd} complete={row.cost_complete} />}</span>
   );
 
+// LinesField is the one editor of a key's lines: their JSON, and under it what
+// they come to in words, or why they are no lines yet. The API keys page, the New
+// API key form and the agent form all type lines here; each saves them its way.
+// bare: the field around it has the label.
+export const LinesField: React.FC<{ text: string; onText: (text: string) => void; optional?: boolean; bare?: boolean; more?: string; disabled?: boolean }> = ({
+  text,
+  onText,
+  optional,
+  bare,
+  more,
+  disabled,
+}) => {
+  const read = writtenPolicy(text);
+  return (
+    <label>
+      {!bare && <FieldLabel name="Its own lines" optional={optional} />}
+      <textarea name="lines" rows={7} aria-label={bare ? 'Its own lines' : undefined} value={text} onChange={(e) => onText(e.target.value)} spellCheck={false} disabled={disabled} />
+      <span className="nd-note">{'why' in read ? read.why : [...policyWords(read.policy), more].filter(Boolean).join(' ')}</span>
+    </label>
+  );
+};
+
 // Change a key's lines: the editor holds the key's own lines as JSON. Save
 // sends them with the version read. A 409 keeps what was typed and shows the
 // service's words and the lines now in force. What was typed and not saved is
@@ -135,11 +156,7 @@ export const LinesEditor: React.FC<{ k: ApiKey; api: Pick<ApiKeysApi, 'update' |
   };
   return (
     <div className="key-edit">
-      <label>
-        <FieldLabel name="Its own lines" />
-        <textarea name="lines" rows={7} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} disabled={saving} />
-        <span className="nd-note">{'why' in read ? read.why : policyWords(read.policy).join(' ')}</span>
-      </label>
+      <LinesField text={text} onText={setText} disabled={saving} />
       {error && (
         <Notice kind="error" className="key-refused">
           <WithCode text={error} />
@@ -610,15 +627,7 @@ export const NewKeyDialog: React.FC<{ api: ApiKeysApi; onSent: () => void; onClo
         )}
       </div>
       {withLines ? (
-        <label>
-          <FieldLabel name="Its own lines" optional />
-          <textarea name="lines" rows={7} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} disabled={busy} />
-          <span className="nd-note">
-            {read && 'why' in read
-              ? read.why
-              : `${policyWords(read && 'policy' in read ? read.policy : undefined).join(' ')} Lines only take away: allow keeps only what it names, an empty allow keeps nothing, and forbid wins.`}
-          </span>
-        </label>
+        <LinesField text={text} onText={setText} optional more="Lines only take away: allow keeps only what it names, an empty allow keeps nothing, and forbid wins." disabled={busy} />
       ) : (
         <div className="nd-field">
           <Button kind="link" className="key-add-lines" onClick={() => setWithLines(true)} disabled={busy}>
@@ -712,10 +721,10 @@ export function useAgentKey(api: ApiKeysApi | undefined, keyId: string | undefin
   };
 }
 
-// An agent's key in its form: one row that says what it holds. Its pencil opens
-// four switches with, in words, each line they do not stand for, and the lines
-// themselves: two views of one value the form works out and saves. A key with an
-// allow list has its lines alone. What it costs is on the API keys page.
+// An agent's key in its form: four switches with, in words, each line they do not
+// stand for, or the lines themselves. Both are views of one value the form works
+// out and saves. A key with an allow list has its lines alone. What it costs is on
+// the API keys page.
 export const AgentKey: React.FC<{
   at: AgentKeyRead;
   keyId?: string;
@@ -725,78 +734,75 @@ export const AgentKey: React.FC<{
   // The error the form shows already.
   said?: string | null;
 }> = ({ at, keyId, lines, onMay, onText, said }) => {
-  const [open, setOpen] = useState(false);
-  const [asText, setAsText] = useState(false);
+  const [view, setView] = useState('switches');
   const labelId = useId();
   if (!at.offered) return null;
   const missing = !!keyId && !at.k;
   // Lines that cannot be read allow nothing: a switch here would widen them.
   const fixed = missing || (!!keyId && !at.k?.policy);
   const policy = 'policy' in lines ? lines.policy : null;
-  // Why the text is no lines yet: under the text while that shows, else here.
-  const why = 'why' in lines ? lines.why : undefined;
   const switches = hasSwitches(policy ?? lines.under);
-  const textShown = asText || !switches;
   const also = policy ? alsoMayNot(policy) : '';
-  const line = missing ? (at.read ? notListed(keyId) : at.error ? 'Its lines could not be read.' : 'Loading…') : fixed ? policyWords(undefined).join(' ') : policy ? keyLine(policy, at.above) : open && textShown ? undefined : why;
+  const help = `What its key allows, in AgentBus and through integrations. Never more than ${at.above ? `${at.above}, ` : ''}the key above it. Lines shows the same as JSON.`;
   return (
-    <>
-      <Rows label="Its key" className="sign-in-row agent-key">
-        <Row name="Its key" line={line} actions={!fixed && <RowAction act="edit" name="its key" open={open} onClick={() => setOpen((v) => !v)} />}>
-          {open && !fixed && (
-            <>
-              {switches && (
-                <>
-                  <fieldset className="ad-set" aria-labelledby={labelId}>
-                    <div className="nd-field">
-                      <FieldLabel name="May" id={labelId} />
-                      <span className="nd-note">Never more than {at.above ?? 'the key above it'} may.</span>
-                    </div>
-                    {NARROWS.map((n) => {
-                      const except = policy && offExcept(policy, n.action);
-                      return (
-                        <div className="nd-field" key={n.action}>
-                          <Switch name={`may-${n.action}`} label={n.label} on={!!policy && mayDo(policy, n.action)} disabled={!policy} onChange={(may) => onMay(n.action, may)} />
-                          <span className="nd-note">{n.what}</span>
-                          {except && <span className="nd-note key-except">Off, except {except}.</span>}
-                        </div>
-                      );
-                    })}
-                    {also && <span className="nd-note key-also">Also may not: {also}.</span>}
-                  </fieldset>
-                  <div>
-                    <Button kind="link" className="key-lines" aria-expanded={asText} onClick={() => setAsText((v) => !v)}>
-                      {asText ? 'Hide lines' : 'Edit lines'}
-                    </Button>
-                  </div>
-                </>
-              )}
-              {textShown && (
-                <label>
-                  <FieldLabel name="Its own lines" />
-                  <textarea
-                    name="lines"
-                    rows={7}
-                    value={lines.text}
-                    onChange={(e) => {
-                      // It stays while typed in, whatever the text comes to.
-                      setAsText(true);
-                      onText(e.target.value);
-                    }}
-                    spellCheck={false}
-                  />
-                  {why && <span className="nd-note">{why}</span>}
-                </label>
-              )}
-            </>
-          )}
-        </Row>
-      </Rows>
+    <div className="nd-field agent-key">
+      <div className="ad-role-row">
+        <span className="nd-lab">
+          <FieldLabel name="Its key may" id={labelId} help={help} />
+        </span>
+        {!fixed && switches && (
+          <Seg
+            label="Show its key as"
+            dataKey="view"
+            value={view}
+            options={[
+              { value: 'switches', label: 'Switches' },
+              { value: 'lines', label: 'Lines' },
+            ]}
+            onChange={setView}
+          />
+        )}
+      </div>
+      {fixed ? (
+        missing && !at.read && !at.error ? (
+          <Loading />
+        ) : (
+          <Notice kind="warn" className="key-unread">
+            {!missing ? policyWords(undefined).join(' ') : at.read ? notListed(keyId) : 'Its lines could not be read.'}
+          </Notice>
+        )
+      ) : switches && view === 'switches' ? (
+        <>
+          <div className="may-list" role="group" aria-labelledby={labelId} aria-description={help}>
+            {NARROWS.map((n) => {
+              const except = policy && offExcept(policy, n.action);
+              return (
+                <div className="may-row" key={n.action}>
+                  <Switch name={`may-${n.action}`} label={n.label} title={n.what} on={!!policy && mayDo(policy, n.action)} disabled={!policy} onChange={(may) => onMay(n.action, may)} />
+                  {except && <span className="key-except">Off, except {except}.</span>}
+                </div>
+              );
+            })}
+          </div>
+          {also && <span className="nd-note key-also">Also may not: {also}.</span>}
+          {'why' in lines && <Notice kind="error">{lines.why}</Notice>}
+        </>
+      ) : (
+        <LinesField
+          bare
+          text={lines.text}
+          onText={(text) => {
+            // The text stays while typed in, whatever it comes to.
+            setView('lines');
+            onText(text);
+          }}
+        />
+      )}
       {at.error && at.error !== said && (
         <Notice kind="error">
           <WithCode text={at.error} />
         </Notice>
       )}
-    </>
+    </div>
   );
 };

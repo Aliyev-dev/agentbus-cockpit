@@ -12,7 +12,7 @@ import { LiveDataSource } from '../data/LiveDataSource';
 import { agentHome } from '../data/agentHome';
 import { AgentCreate } from '../data/packages';
 import { AgentFields, Harness, SavedAgent } from '../types';
-import { click, flush, openMore, render, unmountAll } from './helpers';
+import { click, flush, render, unmountAll } from './helpers';
 
 const HARNESSES: Harness[] = [
   { name: 'claude', label: 'Claude Code', found: true, runners: [], access: [{ kind: 'subscription', label: 'Claude subscription', models: ['opus'], any_model: true }] } as Harness,
@@ -46,7 +46,6 @@ describe('the agent form’s Setup', () => {
   it('a new agent: one Setup line, Mine or The agent’s own, Mine picked', async () => {
     await dialog({});
     await flush();
-    await openMore();
     expect(options().map((b) => [b.getAttribute('data-home'), b.textContent, b.disabled])).toEqual([
       ['person', 'Mine', false],
       ['agent', "The agent's own", false],
@@ -59,7 +58,6 @@ describe('the agent form’s Setup', () => {
       const createAgent = vi.fn(async (f: AgentCreate) => ({ ...f, id: 'ag_new' }) as SavedAgent);
       const r = await dialog({ createAgent });
       await flush();
-      await openMore();
       if (pick) await click(document.querySelector(`.agent-form [data-home="${pick}"]`));
       await submit();
       expect(createAgent.mock.calls[0][0].home).toBe(pick ?? 'person');
@@ -71,9 +69,8 @@ describe('the agent form’s Setup', () => {
     const updateAgent = vi.fn(async (_id: string, f: AgentFields) => ({ ...f, id: OWN.id }) as SavedAgent);
     await dialog({ edit: OWN, updateAgent });
     await flush();
-    await openMore();
-    expect(picked()).toBe('agent');
-    expect(options().every((b) => b.disabled)).toBe(true);
+    expect(document.querySelector('.ad-fixed')!.textContent).toBe("The agent's own");
+    expect(options()).toEqual([]);
     await submit();
     expect(updateAgent).toHaveBeenCalledTimes(1);
     expect('home' in updateAgent.mock.calls[0][1]).toBe(false);
@@ -83,8 +80,7 @@ describe('the agent form’s Setup', () => {
     const { home: _h, ...old } = OWN;
     await dialog({ edit: old as SavedAgent });
     await flush();
-    await openMore();
-    expect(picked()).toBe('person');
+    expect(document.querySelector('.ad-fixed')!.textContent).toBe('Mine');
   });
 
   it('a 400 on create shows the API’s words', async () => {
@@ -94,7 +90,6 @@ describe('the agent form’s Setup', () => {
     });
     await dialog({ createAgent });
     await flush();
-    await openMore();
     await submit();
     expect(document.querySelector('.agent-form .form-error')?.textContent).toContain(said);
   });
@@ -126,13 +121,11 @@ describe('home from the API', () => {
     const createAgent = vi.fn((f: AgentCreate) => s.createAgent(f));
     const r = await dialog({ createAgent });
     await flush();
-    await openMore();
     await click(document.querySelector('.agent-form [data-home="agent"]'));
     await submit();
     r.unmount();
     await dialog({ edit: OWN, updateAgent });
     await flush();
-    await openMore();
     await submit();
     const post = calls.find((c) => c.method === 'POST')!;
     const put = calls.find((c) => c.method === 'PUT')!;

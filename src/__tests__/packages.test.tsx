@@ -11,7 +11,7 @@ import { MadeFrom } from '../components/PackagePicker';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { AgentCreate, AgentPackage, PackageSummary } from '../data/packages';
 import { Harness, SavedAgent } from '../types';
-import { choose, click, flush, openMore, optionsOf, render, selectIn, unmountAll } from './helpers';
+import { choose, click, flush, optionsOf, render, selectIn, unmountAll } from './helpers';
 
 // GET /api/v0/packages?kind=agent, as the framework sends it (api/packages.go
 // PackageList / PackageFacts), for its test registry's agents/test_lead.yaml.
@@ -103,7 +103,6 @@ async function dialog(src: LiveDataSource, p: { edit?: SavedAgent; createAgent?:
   );
   await flush();
   await flush();
-  await openMore();
   return r;
 }
 
@@ -192,7 +191,6 @@ describe('New agent from a package', () => {
     expect(inputValue('description')).toContain('Leads a test team.');
     expect(picked('mode')).toBe('direct');
     expect(picked('harness')).toBe('claude');
-    expect(picked('access')).toBe('subscription');
   });
 
   it('Create sends from and the inputs only, when nothing was changed', async () => {

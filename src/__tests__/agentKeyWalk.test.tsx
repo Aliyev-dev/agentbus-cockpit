@@ -11,7 +11,7 @@ import { AgentsDialog } from '../components/AgentsDialog';
 import { ApiKey, ApiKeysApi, KeyPolicy, PolicyRule } from '../data/apiKeys';
 import { AgentPackage } from '../data/packages';
 import { Harness, SavedAgent } from '../types';
-import { choose, click, flush, openMore, render, unmountAll } from './helpers';
+import { choose, click, flush, render, unmountAll } from './helpers';
 
 const HARNESSES = [{ name: 'claude', label: 'Claude Code', found: true, access: [{ kind: 'subscription', label: 'Subscription', models: [] }] } as Harness];
 const ROOT: ApiKey = { id: 'key_00000000000000aa', name: 'first key', policy: {}, version: 1, inherits: [] };
@@ -78,7 +78,7 @@ const SAYS: Record<string, string> = {
 const line = (r: PolicyRule) => `${SAYS[r.action]}${r.on ? SAYS[r.on] : ''}${r.except?.length ? ` (except ${r.except.map((x) => SAYS[x]).join(', ')})` : ''}`;
 const parts = (s: string) => s.replace(/\.$/, '').split(/, | and | or |: |\. |May not /).filter(Boolean).sort();
 const rowWords = (p: KeyPolicy) =>
-  parts(!p.allow && !p.forbid?.length ? 'The same as the key above it, first key.' : `${p.allow ? `Allows only: ${p.allow.map(line).join(', ')}. ` : ''}${p.forbid?.length ? `May not ${p.forbid.map(line).join(', ')}.` : ''}`);
+  parts(`${p.allow ? `Allows only: ${p.allow.map(line).join(', ')}. ` : 'Keeps everything the keys above it allow. '}${p.forbid?.length ? `May not ${p.forbid.map(line).join(', ')}.` : ''}`);
 
 type Fail = '' | 'agent' | 'key' | 'list' | 'gone';
 
@@ -146,8 +146,7 @@ async function walk(seed: number, editing: boolean) {
   );
   for (let i = 0; i < 4; i++) await flush();
   const q = <T extends Element>(sel: string) => c.querySelector<T>(sel);
-  await openMore(c);
-  await click(q('.agent-key .act-edit'));
+  const view = async (v: 'switches' | 'lines') => q(`[data-view="${v}"]`) && click(q(`[data-view="${v}"]`));
 
   // What the person did. typed: the lines of their text, null while it is none.
   let given: Partial<Record<Level, boolean>> = {};
@@ -171,23 +170,36 @@ async function walk(seed: number, editing: boolean) {
   const unread = () => editing && !at.seen;
   const shown = () => (unread() ? null : model(at.seen?.policy ?? {}));
 
+  // The words under the lines, as they last stood.
+  let words: string | null = null;
   const check = async () => {
+    words = null;
     if (unread()) {
-      expect(q('.agent-key .act-edit, .agent-key .row-more'), say('unread')).toBeNull();
+      expect(q('.agent-key button, .agent-key textarea'), say('unread')).toBeNull();
       return;
     }
-    if (q('.key-lines[aria-expanded="false"]')) await click(q('.key-lines'));
+    await view('lines');
     const now = shown();
-    if (!now) return;
+    if (!now) {
+      // No lines yet: the switches stand still and say why.
+      expect(q('.agent-key label .nd-note')!.textContent, say('no lines')).toBe('This is not JSON yet.');
+      if (!q('[data-view]')) return;
+      await view('switches');
+      expect(q<HTMLButtonElement>('[name="may-send"]')!.disabled, say('no lines')).toBe(true);
+      expect(q('.agent-key .form-error')!.textContent, say('no lines')).toBe('This is not JSON yet.');
+      return;
+    }
     expect(exact(JSON.parse(q<HTMLTextAreaElement>('[name="lines"]')!.value)), say('lines')).toEqual(exact(now));
-    expect(parts(q('.agent-key .row-line')!.textContent!), say('row')).toEqual(rowWords(now));
+    words = q('.agent-key label .nd-note')!.textContent!;
+    expect(parts(words), say('words')).toEqual(rowWords(now));
+    await view('switches');
     const also = (now.forbid ?? []).filter((r) => r.on || !(LEVELS as readonly string[]).includes(r.action));
     expect(q('.key-also')?.textContent && parts(q('.key-also')!.textContent!), say('also')).toEqual(now.allow || !also.length ? undefined : ['Also may not', ...also.map(line)].sort());
     for (const l of LEVELS) {
       const [sw, lines] = [q(`[name="may-${l}"]`), (now.forbid ?? []).filter((r) => whole(r, l))];
       expect(sw?.getAttribute('aria-checked'), say(l)).toBe(now.allow ? undefined : String(!lines.length));
       const skipped = lines.every((r) => r.except?.includes('createAgent')) && lines.length ? 'Off, except create agent.' : l === 'write' && lines.length && lines.every((r) => r.except?.includes('applyWorkspace')) ? 'Off, except apply workspace.' : undefined;
-      if (sw) expect(sw.closest('.nd-field')!.querySelector('.key-except')?.textContent, say(`${l} skips`)).toBe(skipped);
+      if (sw) expect(sw.closest('.may-row')!.querySelector('.key-except')?.textContent, say(`${l} skips`)).toBe(skipped);
     }
   };
 
@@ -201,15 +213,12 @@ async function walk(seed: number, editing: boolean) {
       await choose(c, 'from', to);
       await flush();
       from = to.startsWith('package:') ? to.slice(8) : '';
-      await openMore(c);
       mode = q('[data-mode="copy"]')!.getAttribute('aria-checked') === 'true' ? 'copy' : 'direct';
     } else if (step === 'mode') {
       mode = pick(['direct', 'copy']);
       trail.push(mode);
-      await openMore(c);
       await click(q(`[data-mode="${mode}"]`));
     } else if (step === 'box') {
-      await openMore(c);
       if (!q('[name="box"]')) continue;
       none = !none;
       trail.push(`box ${none}`);
@@ -225,6 +234,7 @@ async function walk(seed: number, editing: boolean) {
       if (typed?.lines) typed = { lines: switched(typed.lines, l, may, none && mode === 'direct') };
       else given = { ...given, [l]: may };
     } else if (step === 'text') {
+      await view('lines');
       const el = q<HTMLTextAreaElement>('[name="lines"]');
       if (!el) continue;
       const lines = pick([...POLICIES, null]);
@@ -256,7 +266,7 @@ async function walk(seed: number, editing: boolean) {
       const [before, seen, half] = [at.key, at.seen, !!q('.agent-half')];
       const toCopy = editing && agentMode === 'direct' && mode === 'copy';
       const wanted = shown();
-      const row = q('.agent-key .row-line')?.textContent;
+      const said = words;
       [at.fail, at.calls] = [fail, []];
       await act(async () => q<HTMLFormElement>('form.agent-form')!.requestSubmit());
       for (let n = 0; n < 8; n++) await flush();
@@ -273,7 +283,7 @@ async function walk(seed: number, editing: boolean) {
         if (left) expect(exact(wanted!), say('left')).toEqual(exact(seen.policy!));
         else {
           expect(exact(holds), say('holds')).toEqual(exact(wanted ?? model(before.policy!)!));
-          if (row && wanted) expect(parts(row), say('row sent')).toEqual(rowWords(holds));
+          if (said && wanted) expect(parts(said), say('words sent')).toEqual(rowWords(holds));
         }
       } else if (editing) {
         const wrote = at.key !== before && at.seen === at.key && at.calls[0] === 'key';

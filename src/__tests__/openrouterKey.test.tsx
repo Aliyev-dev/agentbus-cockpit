@@ -3,19 +3,12 @@ import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { Harness } from '../types';
-import { click, flush, openMore, render } from './helpers';
+import { click, flush, render } from './helpers';
 
-// The OpenRouter key of an agent on OpenRouter: set in Models, shown in the
-// agent form as set or not.
-const row = (root: HTMLElement) => root.querySelector('[data-harness="openrouter"]');
-
-// A link's click as a browser sends it: cancelable, so the cockpit's own
-// move replaces the browser's.
-async function follow(el: Element | null | undefined) {
-  await act(async () => {
-    el!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
-  });
-}
+// The OpenRouter key of an agent on OpenRouter: its field shows in the form only
+// while none is stored, or the one stored cannot be used.
+const row = (root: HTMLElement) => root.querySelector('[data-secret="model/openrouter"]');
+const saveSecret = { put: vi.fn(), onSaved: vi.fn(), onStale: vi.fn() };
 
 describe('The OpenRouter agent form', () => {
   const harnesses: Harness[] = [
@@ -31,9 +24,8 @@ describe('The OpenRouter agent form', () => {
     } as Harness,
   ];
 
-  it('shows whether the key is set, with no field for it and no key variable field', async () => {
+  it('asks for the key only when it is missing, and has no key variable field', async () => {
     const createAgent = vi.fn(async () => ({}) as never);
-    const onOpenModels = vi.fn();
     let r = await render(
       <AgentsDialog
         loadHarnesses={async () => harnesses}
@@ -41,24 +33,20 @@ describe('The OpenRouter agent form', () => {
         updateAgent={vi.fn()}
         onClose={() => undefined}
         secrets={[]}
-        onOpenModels={onOpenModels}
+        saveSecret={saveSecret}
       />,
     );
     let container = r.container;
     await flush();
-    await openMore();
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
     expect(row(container)).not.toBeNull();
     expect(container.querySelector('details.ad-advanced')).toBeNull();
     expect(container.querySelector('input[name="key_env"]')).toBeNull();
     expect(container.textContent).not.toContain('Advanced');
-    expect(row(container)?.querySelector('[data-state]')?.getAttribute('aria-label')).toBe('Not set');
-    expect(container.querySelector('input[type="password"]')).toBeNull();
-    // The link opens Models; it never submits the agent's form.
-    await follow(row(container)?.querySelector('.key-open'));
-    expect(onOpenModels).toHaveBeenCalledTimes(1);
-    expect(createAgent).not.toHaveBeenCalled();
+    expect(row(container)!.querySelector('span')!.textContent).toBe('OpenRouter key');
+    expect(row(container)!.querySelector<HTMLInputElement>('input[type="password"]')!.placeholder).toBe('sk-or-…');
+    expect(row(container)!.querySelector('.form-warn')).toBeNull();
 
     // Set, or set but unusable.
     r = await render(
@@ -66,7 +54,6 @@ describe('The OpenRouter agent form', () => {
     );
     container = r.container;
     await flush();
-    await openMore();
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
     expect(row(container)).toBeNull();
@@ -81,10 +68,9 @@ describe('The OpenRouter agent form', () => {
     );
     container = r.container;
     await flush();
-    await openMore();
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
-    expect(row(container)?.querySelector('[data-state]')?.getAttribute('aria-label')).toContain('Set it again');
+    expect(row(container)!.querySelector('.form-warn')!.textContent).toBe('It cannot be used. Set it again.');
   });
 
   it('keeps the variable an agent saved before names, with no field for it', async () => {
@@ -100,7 +86,6 @@ describe('The OpenRouter agent form', () => {
       />,
     );
     await flush();
-    await openMore();
     expect(container.querySelector('input[name="key_env"]')).toBeNull();
     await act(async () => {
       (container.querySelector('form.agent-form') as HTMLFormElement).requestSubmit();

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// An agent's key in its form (0.7.5): one row that says what it holds, four
-// switches and the lines themselves. A new agent's policy is sent only when it
+// An agent's key in its form (0.7.5): four switches, or the lines themselves with
+// what they come to in words. A new agent's policy is sent only when it
 // is narrowed, over the lines it would get anyway; an edit sends back every line
 // it did not change. A service whose keys hold no lines shows none of it.
 import { act } from 'react';
@@ -9,7 +9,7 @@ import { AgentsDialog } from '../components/AgentsDialog';
 import { alsoMayNot, ApiKey, ApiKeysApi, COPY_LINES, hasSwitches, offExcept, KeyPolicy, linesNow, mayDo, samePolicy, withCopyLines, withMay, withNoBox } from '../data/apiKeys';
 import { AgentPackage } from '../data/packages';
 import { Harness, SavedAgent } from '../types';
-import { choose, click, flushTurns, openMore, render, unmountAll } from './helpers';
+import { choose, click, flushTurns, render, unmountAll } from './helpers';
 
 const HARNESSES: Harness[] = [{ name: 'claude', label: 'Claude Code', found: true, signed_in: true, access: [{ kind: 'subscription', label: 'Subscription', models: ['opus'] }] } as Harness];
 const ROOT: ApiKey = { id: 'key_00000000000000aa', name: 'first key', policy: {}, version: 1, inherits: [] };
@@ -45,15 +45,33 @@ async function form(api: ApiKeysApi, edit?: SavedAgent, pkg = PKG) {
   );
   await flushTurns();
   const q = (sel: string) => c.querySelector(sel);
+  // Picks a view, and says which one it left, if it was another.
+  const show = async (v: string) => {
+    const was = q('[data-view][aria-checked="true"]')?.getAttribute('data-view');
+    if (!was || was === v) return undefined;
+    await click(q(`[data-view="${v}"]`));
+    return was;
+  };
   return {
     c, create, put, onClose, onChanged,
-    line: () => q('.agent-key .row-line')?.textContent,
-    open: () => click(q('.agent-key .act-edit')),
-    flip: (level: string) => click(q(`[name="may-${level}"]`)),
+    // What the lines come to, in words: under them, or why there are none.
+    line: async () => {
+      if (q('.key-unread')) return q('.key-unread')!.textContent;
+      const was = await show('lines');
+      const words = q('.agent-key label .nd-note')!.textContent!;
+      if (was) await show(was);
+      return words.replace(/^Keeps everything the keys above it allow\. (?=May)/, '');
+    },
+    flip: async (level: string) => {
+      const was = await show('switches');
+      await click(q(`[name="may-${level}"]`));
+      if (was) await show(was);
+    },
     off: () => [...c.querySelectorAll('[name^="may-"][aria-checked="false"]')].map((x) => x.getAttribute('name')!.slice(4)),
     foot: (sel: string) => q(`.nd-foot ${sel}`)?.textContent,
-    // Shows the lines: a key with an allow list shows them at once.
-    lines: async () => q('.key-lines') && click(q('.key-lines')),
+    // Shows the lines: a key with an allow list shows them alone.
+    lines: () => show('lines'),
+    switches: () => show('switches'),
     text: () => q('.agent-key [name="lines"]') as HTMLTextAreaElement,
     type: (value: string) =>
       act(async () => {
@@ -61,11 +79,7 @@ async function form(api: ApiKeysApi, edit?: SavedAgent, pkg = PKG) {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, value);
         box.dispatchEvent(new Event('input', { bubbles: true }));
       }),
-    // A press of a field behind More.
-    press: async (sel: string) => {
-      await openMore(c);
-      await click(q(sel));
-    },
+    press: (sel: string) => click(q(sel)),
     save: async () => {
       await act(async () => (q('form.agent-form') as HTMLFormElement).requestSubmit());
       await flushTurns();
@@ -79,21 +93,20 @@ afterEach(() => unmountAll());
 describe("a new agent's key", () => {
   it('sends no policy while nothing is narrowed: Direct, Copy, a package, no box, and a switch put back', async () => {
     const plain = await form(keys());
-    expect(plain.line()).toBe('The same as the key above it, first key.');
+    expect(await plain.line()).toBe('Keeps everything the keys above it allow.');
     await plain.save();
     const copy = await form(keys());
     await copy.press('[data-mode="copy"]');
-    expect(copy.line()).toBe('May not change permissions or apply workspace.');
+    expect(await copy.line()).toBe('May not change permissions or apply workspace.');
     await copy.save();
     const pack = await form(keys());
     await choose(pack.c, 'from', 'package:lead');
-    expect(pack.line()).toBe('May not change permissions (except create agent) or write on every integration.');
+    expect(await pack.line()).toBe('May not change permissions (except create agent) or write on every integration.');
     await pack.save();
     const box = await form(keys());
     await box.press('[name="box"]');
     await box.save();
     const back = await form(keys());
-    await back.open();
     await back.flip('send');
     await back.flip('send');
     await back.save();
@@ -105,9 +118,8 @@ describe("a new agent's key", () => {
 
   it('sends the lines of a narrowed Direct agent', async () => {
     const f = await form(keys());
-    await f.open();
     for (const l of ['permissions', 'send', 'delete', 'write']) await f.flip(l);
-    expect(f.line()).toBe('May not change permissions, send, delete or write.');
+    expect(await f.line()).toBe('May not change permissions, send, delete or write.');
     await f.save();
     expect(sentPolicy(f)).toEqual({ forbid: [{ action: 'permissions' }, { action: 'send' }, { action: 'delete' }, { action: 'write' }] });
   });
@@ -115,7 +127,6 @@ describe("a new agent's key", () => {
   it('keeps both Copy lines on a narrowed Copy agent, whichever was set first', async () => {
     for (const first of ['mode', 'switch']) {
       const f = await form(keys());
-      await f.open();
       if (first === 'mode') await f.press('[data-mode="copy"]');
       await f.flip('send');
       if (first === 'switch') await f.press('[data-mode="copy"]');
@@ -128,7 +139,6 @@ describe("a new agent's key", () => {
   it("keeps a package's lines on a narrowed one, whichever was set first, and never adds Copy's", async () => {
     for (const first of ['package', 'switch']) {
       const f = await form(keys());
-      await f.open();
       if (first === 'package') await choose(f.c, 'from', 'package:lead');
       await f.flip('write');
       if (first === 'switch') await choose(f.c, 'from', 'package:lead');
@@ -141,8 +151,7 @@ describe("a new agent's key", () => {
   it("gives a Copy agent from a package that lists no lines Copy's two", async () => {
     const f = await form(keys(), undefined, { ...PKG, needs: undefined });
     await choose(f.c, 'from', 'package:lead');
-    expect(f.line()).toBe('May not change permissions or apply workspace.');
-    await f.open();
+    expect(await f.line()).toBe('May not change permissions or apply workspace.');
     await f.flip('write');
     await f.save();
     expect(sentPolicy(f)).toEqual({ forbid: [...COPY_LINES, { action: 'write' }] });
@@ -150,13 +159,12 @@ describe("a new agent's key", () => {
 
   it('keeps except box on the permissions line of one with no box, and follows the box off and on', async () => {
     const f = await form(keys());
-    await f.open();
     await f.press('[name="box"]');
     await f.flip('permissions');
     expect(f.off()).toEqual(['permissions']);
-    expect(f.line()).toBe('May not change permissions (except box).');
+    expect(await f.line()).toBe('May not change permissions (except box).');
     await click(f.c.querySelector('[name="box"]'));
-    expect(f.line()).toBe('May not change permissions.');
+    expect(await f.line()).toBe('May not change permissions.');
     await click(f.c.querySelector('[name="box"]'));
     await f.save();
     expect(sentPolicy(f)).toEqual({ forbid: [{ action: 'permissions', except: ['box'] }] });
@@ -174,7 +182,6 @@ describe("a new agent's key", () => {
   it('starts Edit lines from the lines it would get, so taking one out is a choice', async () => {
     const f = await form(keys());
     await f.press('[data-mode="copy"]');
-    await f.open();
     await f.lines();
     expect(JSON.parse(f.text().value)).toEqual({ forbid: COPY_LINES });
     await f.type('{"forbid": [{"action": "permissions"}]}');
@@ -182,20 +189,20 @@ describe("a new agent's key", () => {
     expect(sentPolicy(f)).toEqual({ forbid: [{ action: 'permissions' }] });
   });
 
-  it('sends nothing while the lines are not JSON, and says why with the row closed', async () => {
+  it('sends nothing while the lines are not JSON, and says why in both views', async () => {
     const f = await form(keys());
-    await f.open();
     await f.lines();
     await f.type('{"forbid": [');
+    expect(await f.line()).toBe('This is not JSON yet.');
+    await f.switches();
     expect((f.c.querySelector('[name="may-send"]') as HTMLButtonElement).disabled).toBe(true);
-    await f.open();
-    expect(f.line()).toBe('This is not JSON yet.');
+    expect(f.c.querySelector('.agent-key .form-error')!.textContent).toBe('This is not JSON yet.');
     await f.save();
     expect(f.create).not.toHaveBeenCalled();
-    expect(f.c.querySelector('.form-error')!.textContent).toBe('This is not JSON yet.');
+    expect(f.foot('.form-error')).toBe('This is not JSON yet.');
   });
 
-  it('shows no row where the keys hold no lines', async () => {
+  it('shows no key where the keys hold no lines', async () => {
     const f = await form(keys({}, false), WRITER);
     expect(f.c.querySelector('.agent-key')).toBeNull();
   });
@@ -208,15 +215,13 @@ describe("the key of an agent on edit", () => {
 
   it('shows its own lines, with a switch off for each level a line takes', async () => {
     const f = await form(keys({ policy: HELD }), WRITER);
-    expect(f.line()).toContain('May not start turn on agent Boss, send, delete on session s1');
-    await f.open();
+    expect(await f.line()).toContain('May not start turn on agent Boss, send, delete on session s1');
     expect(f.off()).toEqual(['permissions', 'send']);
   });
 
   it('sends back every line it did not change, with the version it read, before the agent', async () => {
     const api = keys({ policy: HELD, version: 7 });
     const f = await form(api, WRITER);
-    await f.open();
     await f.flip('send');
     await f.flip('write');
     await f.save();
@@ -252,7 +257,6 @@ describe("the key of an agent on edit", () => {
     const api = keys();
     api.update.mockRejectedValueOnce(new Error('only the key itself, or a key above it, changes its policy'));
     const f = await form(api, WRITER);
-    await f.open();
     await f.flip('write');
     await f.save();
     expect(f.put).not.toHaveBeenCalled();
@@ -264,7 +268,6 @@ describe("the key of an agent on edit", () => {
     const api = keys();
     api.update.mockRejectedValueOnce(Object.assign(new Error('changed'), { stale: { words: "the key's policy changed since that version: read it again", version: 5 } }));
     const f = await form(api, WRITER);
-    await f.open();
     await f.flip('send');
     await f.flip('write');
     api.list.mockResolvedValue([ROOT, SIGNIN, { ...OWN, version: 5, policy: { forbid: [{ action: 'send' }, { action: 'delete' }] } }]);
@@ -283,7 +286,6 @@ describe("the key of an agent on edit", () => {
     const api = keys();
     const f = await form(api, WRITER);
     f.put.mockRejectedValueOnce(new Error('an agent named "Writer" already exists'));
-    await f.open();
     await f.flip('write');
     await f.save();
     expect(f.onClose).not.toHaveBeenCalled();
@@ -297,7 +299,6 @@ describe("the key of an agent on edit", () => {
     const api = keys();
     api.update.mockResolvedValueOnce({ ...OWN, version: 3, policy: {}, warnings: ['forbid[0].on: no agent is named "X" yet'] });
     const f = await form(api, WRITER);
-    await f.open();
     await f.flip('send');
     await f.save();
     expect(f.onChanged.mock.calls[0][0].warnings).toEqual(['forbid[0].on: no agent is named "X" yet']);
@@ -305,47 +306,8 @@ describe("the key of an agent on edit", () => {
 
   it('lines that cannot be read allow nothing, and no switch widens them', async () => {
     const f = await form(keys({ policy: undefined }), WRITER);
-    expect(f.line()).toBe('Its lines cannot be read, so it allows nothing.');
-    expect(f.c.querySelector('.agent-key .act-edit')).toBeNull();
-  });
-});
-
-describe('More', () => {
-  it('is closed on a new agent, opens and folds, and opens by itself on a field not at its default', async () => {
-    const f = await form(keys());
-    const more = () => f.c.querySelector('.ad-more');
-    expect(f.c.querySelector('[name="description"]')).toBeNull();
-    await click(more());
-    expect(more()!.textContent).toBe('Less');
-    await click(more());
-    expect(f.c.querySelector('[name="description"]')).toBeNull();
-    // A set value is never folded away.
-    await f.press('[data-home="agent"]');
-    expect(more()).toBeNull();
-    for (const set of [{ description: 'Writes' }, { mode: 'copy' as const }, { box: 'none' as const }, { home: 'agent' as const }]) {
-      unmountAll();
-      const e = await form(keys(), { ...WRITER, mode: 'direct', ...set });
-      expect(e.c.querySelector('[name="description"]'), JSON.stringify(set)).not.toBeNull();
-    }
-    unmountAll();
-    const plain = await form(keys(), { ...WRITER, mode: 'direct' });
-    expect(plain.c.querySelector('[name="description"]')).toBeNull();
-  });
-
-  it('stays folded over what a package filled, until the person changes it', async () => {
-    const f = await form(keys());
-    await choose(f.c, 'from', 'package:lead');
-    expect(f.c.querySelector('[name="description"]')).toBeNull();
-    await f.press('[data-mode="direct"]');
-    expect(f.c.querySelector('.ad-more')).toBeNull();
-  });
-
-  it('never hides a sign-in that is wrong', async () => {
-    const machines = [{ id: 'r1', name: 'mac', machine: 'm1', online: true, reported_at: '2026-12-07T10:00:00Z', harnesses: [{ name: 'claude', found: true, login: 'no' }] }] as never;
-    const { container: c } = await render(<AgentsDialog loadHarnesses={async () => HARNESSES.map((h) => ({ ...h, access: [{ ...h.access![0], uses_login: true }] }))} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} machines={machines} />);
-    await flushTurns();
-    expect(c.querySelector('[name="description"]')).toBeNull();
-    expect(c.querySelector('.sign-in-row')!.textContent).toContain('Sign in to Claude Code on mac.');
+    expect(await f.line()).toBe('Its lines cannot be read, so it allows nothing.');
+    expect(f.c.querySelector('.agent-key button, .agent-key textarea')).toBeNull();
   });
 });
 
@@ -419,7 +381,6 @@ describe('the findings of the first review', () => {
 
   it('a switch set stays set when Mode goes to Copy and back, with another set between', async () => {
     const f = await form(keys());
-    await f.open();
     await f.flip('permissions');
     await f.press('[data-mode="copy"]');
     await f.flip('send');
@@ -431,7 +392,6 @@ describe('the findings of the first review', () => {
 
   it('a switch set stays set when From goes to a package and back', async () => {
     const f = await form(keys());
-    await f.open();
     await f.flip('permissions');
     await choose(f.c, 'from', 'package:lead');
     await f.flip('write');
@@ -448,7 +408,6 @@ describe('the findings of the first review', () => {
     unmountAll();
     const g = await form(keys(), undefined, { ...PKG, spec: { ...PKG.spec, mode: 'direct' } });
     await choose(g.c, 'from', 'package:lead');
-    await g.open();
     await g.press('[name="box"]');
     await g.flip('write');
     await g.press('[name="box"]');
@@ -470,7 +429,6 @@ describe('the findings of the first review', () => {
     const api = keys({ policy: { allow: READS } });
     api.update.mockRejectedValueOnce(stale(3));
     const f = await form(api, WRITER);
-    await f.open();
     await f.lines();
     await f.type(JSON.stringify({ allow: READS.slice(0, 2) }));
     expect(f.c.querySelector('.key-stale')).toBeNull();
@@ -489,7 +447,6 @@ describe('the findings of the first review', () => {
     const api = keys({ policy: {} });
     api.update.mockRejectedValueOnce(stale(3));
     const f = await form(api, { ...WRITER, mode: 'direct' });
-    await f.open();
     await f.lines();
     await f.type('{"forbid": [{"action": "write"}]}');
     api.list.mockResolvedValue([ROOT, SIGNIN, { ...OWN, version: 3, policy: { forbid: [{ action: 'permissions' }] } }]);
@@ -504,9 +461,9 @@ describe('the findings of the first review', () => {
 
   it('a key with an allow list opens its lines, with no switches', async () => {
     const f = await form(keys({ policy: ALLOWS }), WRITER);
-    await f.open();
-    expect(f.line()).toBe('Allows only: read and create agent. May not change permissions (except create agent).');
-    expect(f.c.querySelector('[role="switch"][name^="may-"], .key-lines, .key-also')).toBeNull();
+    expect(await f.line()).toBe('Allows only: read and create agent. May not change permissions (except create agent).');
+    expect(f.c.querySelector('[role="switch"][name^="may-"], .key-also')).toBeNull();
+    expect(f.c.querySelector('[data-view]')).toBeNull();
     expect(JSON.parse(f.text().value)).toEqual(ALLOWS);
     // The text stays in place while what is typed is no lines yet.
     const box = f.text();
@@ -519,17 +476,15 @@ describe('the findings of the first review', () => {
 
   it('says under the switches what they do not stand for', async () => {
     const f = await form(keys({ policy: { forbid: [...PKG_LINES.forbid!, { action: 'applyWorkspace' }] } }), WRITER);
-    await f.open();
     expect(f.c.querySelector('.key-except')!.textContent).toBe('Off, except create agent.');
     expect(f.c.querySelector('.key-also')!.textContent).toBe('Also may not: write on every integration, apply workspace.');
     await f.flip('permissions');
     expect(f.c.querySelector('.key-except')).toBeNull();
-    expect(f.line()).toBe('May not write on every integration or apply workspace.');
+    expect(await f.line()).toBe('May not write on every integration or apply workspace.');
   });
 
   it('typed lines stay whole when From or Mode changes, and the form says in place of what', async () => {
     const f = await form(keys());
-    await f.open();
     await f.lines();
     await f.type('{"forbid": [{"action": "send"}]}');
     await f.press('[data-mode="copy"]');
@@ -561,7 +516,7 @@ describe('the findings of the first review', () => {
     const api = keys();
     const f = await form(api, { ...WRITER, mode: 'direct' });
     await f.press('[data-mode="copy"]');
-    expect(f.line()).toBe('May not send, change permissions or apply workspace.');
+    expect(await f.line()).toBe('May not send, change permissions or apply workspace.');
     api.list.mockResolvedValue([ROOT, SIGNIN, { ...OWN, version: 3, policy: { forbid: [{ action: 'send' }, ...COPY_LINES] } }]);
     await f.save();
     expect(api.update).not.toHaveBeenCalled();
@@ -572,9 +527,8 @@ describe('the findings of the first review', () => {
     const api = keys({ policy: {} });
     const f = await form(api, { ...WRITER, mode: 'direct' });
     await f.press('[data-mode="copy"]');
-    await f.open();
     await f.flip('permissions');
-    expect(f.line()).toBe('May not apply workspace.');
+    expect(await f.line()).toBe('May not apply workspace.');
     const held = { ...OWN, version: 4, policy: { forbid: [{ action: 'permissions' }, { action: 'applyWorkspace' }] } };
     api.list.mockResolvedValue([ROOT, SIGNIN, held]);
     if (what === 'read') api.list.mockRejectedValueOnce(new Error('no answer'));
@@ -587,7 +541,7 @@ describe('the findings of the first review', () => {
     expect(f.foot('.agent-half')).toBe(what === 'write' ? 'The agent is saved. Its key is not: Keeps everything the keys above it allow. May not change permissions or apply workspace.' : 'The agent is saved. Its key is not.');
     // It shows no lines it did not read.
     if (what !== 'write') expect(f.text()).toBeNull();
-    if (what === 'read') expect(f.line()).toBe('Its lines could not be read.');
+    if (what === 'read') expect(await f.line()).toBe('Its lines could not be read.');
     await f.save();
     expect(api.update).toHaveBeenLastCalledWith(OWN.id, 4, { forbid: [{ action: 'applyWorkspace' }] });
     expect(f.onClose).toHaveBeenCalledTimes(1);
@@ -610,7 +564,6 @@ describe('the findings of the first review', () => {
     const api = keys();
     api.update.mockRejectedValueOnce(stale(3));
     const f = await form(api, WRITER);
-    await f.open();
     await f.flip('write');
     api.list.mockResolvedValue([ROOT, SIGNIN, { ...OWN, version: 3, policy: undefined }]);
     await f.save();
@@ -619,39 +572,19 @@ describe('the findings of the first review', () => {
     expect(f.foot('.form-error')).toBe('Its lines cannot be read, so it allows nothing.');
   });
 
-  it('starts a Direct agent with all four on, under May, and says the summary once', async () => {
+  it('starts a Direct agent with all four on; the switches and the lines take the same place', async () => {
     const f = await form(keys());
-    await f.open();
     expect(f.off()).toEqual([]);
-    expect(f.c.querySelector('.agent-key fieldset')!.textContent).toContain('MayNever more than first key may.');
+    expect(f.c.querySelector('.agent-key .nd-lab')!.textContent).toBe('Its key may');
+    expect([...f.c.querySelectorAll('[data-view]')].map((x) => x.textContent)).toEqual(['Switches', 'Lines']);
+    expect(f.c.querySelector('.agent-key [title*="Never more than first key, the key above it."]')).not.toBeNull();
+    expect(f.text()).toBeNull();
     await f.flip('send');
-    const link = f.c.querySelector('.key-lines')!;
-    expect(link.textContent).toBe('Edit lines');
-    await click(link);
-    expect(link.textContent).toBe('Hide lines');
-    expect(f.c.querySelector('.agent-key')!.textContent!.split('May not send.')).toHaveLength(2);
-  });
-
-  it('names the field Harness on edit, a package by its title, and has the harness a package fixes behind More', async () => {
-    const two = [...HARNESSES, { ...HARNESSES[0], name: 'codex', label: 'Codex' }];
-    const labels = (c: Element) => [...c.querySelectorAll('.nd-field > span:first-child')].map((x) => x.textContent);
-    const e = await render(<AgentsDialog loadHarnesses={async () => two} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} edit={{ ...WRITER, mode: 'direct' }} />);
-    await flushTurns();
-    expect(labels(e.container)).toContain('Harness');
-    expect(labels(e.container)).not.toContain('From');
-    const create = vi.fn(async (f: object) => ({ ...f, id: 'a_new' }) as SavedAgent);
-    const { container: c } = await render(
-      <AgentsDialog loadHarnesses={async () => two} createAgent={create} updateAgent={vi.fn()} onClose={() => undefined} loadPackages={async () => [{ ...PKG, title: 'Team lead' }]} readPackage={async () => PKG} />,
-    );
-    await flushTurns();
-    await choose(c, 'from', 'package:lead');
-    expect(c.querySelector('[name="from"]')!.textContent).toBe('Team lead');
-    expect(c.querySelector('[data-harness]')).toBeNull();
-    await openMore(c);
-    await click(c.querySelector('[data-harness="codex"]'));
-    // Not at the package's own, so More does not fold over it.
-    expect(c.querySelector('.ad-more')).toBeNull();
-    await act(async () => (c.querySelector('form.agent-form') as HTMLFormElement).requestSubmit());
-    expect(create.mock.calls[0][0]).toMatchObject({ from: { package: 'lead' }, harness: 'codex' });
+    await f.lines();
+    expect(f.c.querySelector('[name^="may-"]')).toBeNull();
+    expect(JSON.parse(f.text().value)).toEqual({ forbid: [{ action: 'send' }] });
+    await f.switches();
+    expect(f.text()).toBeNull();
+    expect(f.off()).toEqual(['send']);
   });
 });

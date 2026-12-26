@@ -898,6 +898,26 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .feedback-dialog { width: 26rem; max-height: calc(100dvh - 1.5rem); overflow-y: auto; }
 /* The two forms that make something, one shape: New agent and New session. */
 .agents-dialog, .session-dialog { max-height: calc(100dvh - 1.5rem); overflow-y: auto; }
+/* New agent hangs from the top of the page: when a choice makes it taller it
+   grows down, and nothing above the choice moves. */
+.modal-back:has(> .agents-dialog) { align-items: flex-start; padding-top: max(0.75rem, 3vh); }
+.agents-dialog { max-height: calc(100dvh - 0.75rem - max(0.75rem, 3vh)); }
+/* What a choice reveals is right under it, inside its own field, a little closer
+   than the next field. */
+.nd-field > .under { display: flex; flex-direction: column; gap: 0.1875rem; margin-top: 0.4375rem; }
+.nd-field > .under > span:first-child { font-size: var(--fs-m); font-weight: 600; color: var(--ink); }
+.agents-dialog .nd-field > :is(.form-warn, .form-error, .sign-in-fault) { margin-top: 0.3125rem; }
+.agents-dialog .cs-input .btn { min-height: 2.25rem; }
+.new-dialog .nd-field > .ad-fixed { font-size: var(--fs-s); font-weight: 400; color: var(--ink2); }
+.ctl-menu > .menu-none { display: block; padding: 0.375rem 0.625rem; font-size: var(--fs-m); color: var(--ink3); }
+/* What its key may: a line for each switch. The label's row keeps its height when
+   the choice beside it goes. */
+.agent-key > .ad-role-row { min-height: 2rem; }
+.may-list { display: flex; flex-direction: column; gap: 0.375rem; margin-top: 0.25rem; }
+.may-row { display: flex; align-items: center; min-height: 1.5rem; flex-wrap: wrap; }
+.nd-field > .box-row { margin-top: 0.4375rem; }
+.may-row .key-except { flex: 1 0 100%; padding-left: 2.3rem; font-size: var(--fs-xs); color: var(--ink3); }
+.new-dialog .nd-field > .key-also { margin-top: 0.375rem; }
 /* Their fields scroll between the title and the buttons, which stay in view.
    The scroll box reaches the dialog's edges, so no focus ring is cut. In a very
    low window the fields keep a few lines and the whole dialog scrolls. */
@@ -1086,8 +1106,6 @@ code { border-radius: 0.375rem; }
    is the sans one, whatever the field's own type. */
 .new-dialog label > .nd-note, .new-dialog .nd-field > .nd-note { font-size: var(--fs-xs); font-weight: 400; color: var(--ink3); }
 .new-dialog .field-optional { font-weight: 400; }
-/* The sign-in block in the agent form: a row the height and look of the
-   inputs and selects around it, not a card. */
 .new-dialog input::placeholder, .new-dialog textarea::placeholder { font-family: var(--sans); font-size: var(--fs-s); color: var(--ink3); }
 .modal-back { background: var(--scrim); }
 .nd-seg { background: var(--code-bg); border-radius: 0.625rem; }
@@ -1348,10 +1366,8 @@ button.row-name:focus-visible { outline: none; }
 /* The session on screen stays picked: a click on its row does nothing more. */
 .row.on:not(:has(button.row-name:not(.s-tt-edit))) { cursor: default; }
 .row-line { font-size: var(--fs-s); line-height: 1.3; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#agents .row-line, .agent-key .row-line { white-space: normal; overflow-wrap: anywhere; }
-/* Each switch with its own note, and the form's two links in one size. */
-.agent-key .ad-set { gap: 0.625rem; }
-.agent-key .ad-set .nd-field { gap: 0; }
+#agents .row-line { white-space: normal; overflow-wrap: anywhere; }
+/* A form's links in one size. */
 .agent-form .link-btn { font-size: var(--fs-s); }
 .row-d { min-width: 0; flex: 1 0 100%; font-size: var(--fs-s); color: var(--ink2); overflow-wrap: anywhere; }
 .row-acts { flex: none; display: flex; align-items: center; gap: 0.125rem; }
@@ -1479,6 +1495,5 @@ button.row-name:focus-visible { outline: none; }
 #sessions .s-id { display: flex; align-items: center; gap: 0.2rem; min-width: 0; }
 #sessions .title-edit { min-width: 0; }
 /* The message boxes and forms a row sits in. */
-.sign-in-row { padding: 0.375rem 0.75rem; border: 1px solid var(--line2); border-radius: 0.625rem; }
 .colhead-title > .turn-state { margin-left: 0.35rem; }
 .unsent .row { padding: 0.5rem 0; }

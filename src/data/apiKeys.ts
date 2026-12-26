@@ -401,16 +401,6 @@ function editText(set: { text: string; over: KeyPolicy }, edit: (p: KeyPolicy) =
   return next === read.policy || samePolicy(next, read.policy) ? set : { ...set, text: policyText(next) };
 }
 
-// An agent's key's lines in one line: what they take away of what the key
-// above it, by its name, may.
-export function keyLine(p: KeyPolicy | undefined, above: string | undefined): string {
-  if (p && p.allow === undefined) {
-    if (samePolicy(p, {})) return `The same as the key above it${above ? `, ${above}` : ''}.`;
-    return policyWords(p).slice(1).join(' ');
-  }
-  return policyWords(p).join(' ');
-}
-
 // Whether a key's own lines leave it every session to read. A line of a shape
 // the cockpit cannot tell counts as one that hides some.
 export function readsEverySession(p: KeyPolicy | undefined): boolean {

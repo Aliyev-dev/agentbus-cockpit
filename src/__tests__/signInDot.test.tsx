@@ -234,7 +234,7 @@ describe('the sign-in dot in the cockpit', () => {
   });
 });
 
-describe('the sign-in card of a plan agent', () => {
+describe('the sign-in of a plan agent in its form', () => {
   // agy runs there, but nothing reads its sign-in yet: the runner has no
   // status command for it.
   const AGY: RunnerInfo[] = [
@@ -249,8 +249,6 @@ describe('the sign-in card of a plan agent', () => {
       <AgentsDialog loadHarnesses={async () => harnesses} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} machines={AGY} />,
     );
     await flush();
-    const card = container.querySelector('.sign-in-row [data-harness="agy"]');
-    expect(card?.querySelector('[data-state]')?.getAttribute('aria-label')).toMatch(/^Can't check/);
-    expect(card?.textContent).not.toContain('no report');
+    expect(container.querySelector('.sign-in-fault')?.textContent).toBe("Can't check Antigravity's sign-in on mac.");
   });
 });

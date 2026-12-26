@@ -491,6 +491,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // is where a key is set). Undefined before the first read, null when the
   // service keeps none.
   const [secrets, setSecrets] = useState<SecretStatus[] | null | undefined>(undefined);
+  // Moves when the secrets must be read again.
+  const [secretsReads, setSecretsReads] = useState(0);
   // Reads the subscriptions again now, while the cockpit shows them.
   const readSubsRef = useRef<(() => void) | undefined>(undefined);
   // An agent's name for a screen: a saved agent's, else its harness's.
@@ -1362,8 +1364,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     };
   }, [dataSource, agentsDialog, agentsKey, page, agentsChanges]);
   // Read with the agents, so the secrets (each agent's key-set) are read at
-  // the same moment; and while an agent's form is open, which comes back from
-  // Models with a key that was set there.
+  // the same moment; when an agent's form opens; and when a key typed in it was
+  // refused as changed elsewhere.
   useEffect(() => {
     if (!dataSource.listSecrets || (page !== 'cockpit' && page !== 'agents' && page !== 'map')) return;
     let active = true;
@@ -1374,7 +1376,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     return () => {
       active = false;
     };
-  }, [dataSource, agentsDialog, agentsKey, page, agentsChanges]);
+  }, [dataSource, agentsDialog, agentsKey, page, agentsChanges, secretsReads]);
   // The subscriptions, read with the agents; then when a subscription
   // agent's turn ends (the stream calls readSubsRef), for how much of its
   // plan is left, and once a minute in case no turn tells.
@@ -2192,7 +2194,14 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       createAgent={(f) => dataSource.createAgent!(f)}
       updateAgent={(id, f) => dataSource.updateAgent!(id, f)}
       secrets={secrets}
-      onOpenModels={nav.models}
+      saveSecret={
+        secretsApi && {
+          put: secretsApi.put,
+          onSaved: (now) => setSecrets((l) => [...(l ?? []).filter((x) => x.name !== now.name), now]),
+          onStale: () => setSecretsReads((n) => n + 1),
+        }
+      }
+      agents={savedAgents}
       loadModels={dataSource.getModels ? loadModels : undefined}
       loadPackages={dataSource.listAgentPackages ? loadPackages : undefined}
       readPackage={dataSource.getAgentPackage ? readPackage : undefined}

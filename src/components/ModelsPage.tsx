@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { MODEL_KEYS, modelSecret } from '../data/modelKeys';
+import React, { useState } from 'react';
+import { MODEL_KEYS, modelKeyLabel as labelOf, modelSecret } from '../data/modelKeys';
 import { SavedAgent, SecretStatus } from '../types';
 import { formatWhen } from '../utils/format';
 import { harnessName } from '../words';
@@ -12,7 +12,7 @@ import { Loading, Notice } from './Notice';
 import { PageFrame } from './PageFrame';
 import { Row, RowAction, Rows } from './Row';
 import { keyVendorOf } from './SignInDot';
-import { CHANGED_ELSEWHERE, ReadError, SecretField, SecretsApi, setterWords, statusOf, useRead } from './SecretField';
+import { CHANGED_ELSEWHERE, ReadError, SecretField, SecretsApi, setterWords, statusOf, useRead, useSecretSave } from './SecretField';
 
 // The Models page (/models): the vendors' model keys AgentBus keeps, one row
 // each. A click shows who uses one. "+ New" sets one for a vendor that has
@@ -20,7 +20,6 @@ import { CHANGED_ELSEWHERE, ReadError, SecretField, SecretsApi, setterWords, sta
 
 const PREFIX = modelSecret('');
 const vendorOf = (s: SecretStatus) => s.name.slice(PREFIX.length);
-const labelOf = (vendor: string) => MODEL_KEYS[vendor]?.label ?? `${vendor} API key`;
 const usedBy = (vendor: string) => {
   const k = MODEL_KEYS[vendor];
   if (!k) return undefined;
@@ -164,32 +163,10 @@ const NewModelKey: React.FC<{
   onClose: () => void;
 }> = ({ vendors, put, onSaved, onStale, onClose }) => {
   const [vendor, setVendor] = useState(vendors[0]);
-  const [value, setValue] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const { value, setValue, typed, busy, error, save } = useSecretSave({ name: modelSecret(vendor), put, onSaved, onStale });
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const v = value.trim();
-    if (!v || busy) return;
-    setBusy(true);
-    setError(null);
-    setValue('');
-    put(modelSecret(vendor), v).then(
-      () => alive.current && onSaved(),
-      (err: Error) => {
-        if (!alive.current) return;
-        setBusy(false);
-        setError(err.message);
-        if (statusOf(err) === 412) onStale();
-      },
-    );
+    save();
   };
   return (
     <Dialog title="New model key" onClose={onClose} busy={busy} onSubmit={submit} className="agent-form model-new">
@@ -213,7 +190,7 @@ const NewModelKey: React.FC<{
       </label>
       {error && <Notice kind="error">{error}</Notice>}
       <DialogActions>
-        <Button kind="primary" type="submit" className="key-save" disabled={busy || !value.trim()}>
+        <Button kind="primary" type="submit" className="key-save" disabled={busy || !typed}>
           {busy ? 'Saving…' : 'Save'}
         </Button>
       </DialogActions>

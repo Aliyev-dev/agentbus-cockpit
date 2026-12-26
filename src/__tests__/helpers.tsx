@@ -271,11 +271,9 @@ export async function choose(scope: ParentNode, name: string, value: string): Pr
   await click(opt);
 }
 
-// Opens the agent form's More, when it is closed.
-export async function openMore(scope: ParentNode = document): Promise<void> {
-  const more = scope.querySelector('.ad-more[aria-expanded="false"]');
-  if (more) await click(more);
-}
+// The names of the agent form's fields, in order.
+export const fieldNames = () =>
+  [...document.querySelectorAll('.agent-form .ad-set > *')].map((f) => f.querySelector(':scope > .ad-role-row :is(label, .nd-lab), :scope > label > span, :scope > span')?.textContent ?? '');
 
 // The Machines list alone, for a test: its list (the machines and
 // the queue) and the picked machine, as the page lays them out. The first

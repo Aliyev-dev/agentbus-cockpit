@@ -80,20 +80,20 @@ export const ReadError: React.FC<{ error: string | null; onAgain: () => void }> 
     </Notice>
   );
 
-// SecretField is the field that sets or replaces one, under its row.
-export const SecretField: React.FC<{
+// useSecretSave is the one way a typed value is saved: trimmed, sent once, with
+// the version it replaces when one is set. One send at a time. The value clears
+// whatever the answer, since it is typed once.
+export interface SecretSave {
   name: string;
-  label: string;
-  placeholder?: string;
   // Its status in the list; absent: not set.
   status?: SecretStatus;
   put: SecretsApi['put'];
   // Both may come after the field has closed: the list is read again then too.
-  onSaved: () => void;
+  onSaved: (now: SecretStatus) => void;
   // The write was refused as changed elsewhere (412): read the list again.
   onStale: () => void;
-  onCancel?: () => void;
-}> = ({ name, label, placeholder, status, put, onSaved, onStale, onCancel }) => {
+}
+export function useSecretSave({ name, status, put, onSaved, onStale }: SecretSave) {
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -105,8 +105,6 @@ export const SecretField: React.FC<{
       alive.current = false;
     };
   }, []);
-  // One send at a time. The field clears whatever the answer: a value is
-  // typed once.
   const save = () => {
     const v = value.trim();
     if (!v || busyRef.current) return;
@@ -114,26 +112,48 @@ export const SecretField: React.FC<{
     setBusy(true);
     setError(null);
     setValue('');
-    put(name, v, status?.set ? status.version : undefined)
-      .then(
-        onSaved,
-        (e: Error) => {
-          if (alive.current) setError(e.message);
-          if (statusOf(e) === 412) onStale();
-        },
-      )
+    (status?.set ? put(name, v, status.version) : put(name, v))
+      .then(onSaved, (e: Error) => {
+        if (alive.current) setError(e.message);
+        if (statusOf(e) === 412) onStale();
+      })
       .finally(() => {
         busyRef.current = false;
         if (alive.current) setBusy(false);
       });
   };
+  return { value, setValue, typed: !!value.trim(), busy, error, save };
+}
+
+// SecretField is the field that sets or replaces one: under its row in Keys, and
+// under Access in the agent form when a model key is missing.
+export const SecretField: React.FC<
+  SecretSave & {
+    label: string;
+    placeholder?: string;
+    // What the field is, for a screen reader, where its label's hover says it.
+    help?: string;
+    // Whether a value waits in it: typed and not sent, or sent and not answered.
+    onPending?: (now: 'typed' | 'saving' | null) => void;
+    onCancel?: () => void;
+  }
+> = ({ label, placeholder, help, onPending, onCancel, ...secret }) => {
+  const { value, setValue, typed, busy, error, save } = useSecretSave(secret);
+  const pending = busy ? 'saving' : typed ? 'typed' : null;
+  const tell = useRef(onPending);
+  tell.current = onPending;
+  useEffect(() => {
+    tell.current?.(pending);
+    return () => tell.current?.(null);
+  }, [pending]);
   return (
     <>
       <div className="cs-input">
         <input
           type="password"
-          name={name.replace('/', '-')}
+          name={secret.name.replace('/', '-')}
           aria-label={label}
+          aria-description={help}
           placeholder={placeholder || label}
           value={value}
           onChange={(e) => setValue(e.target.value)}
@@ -147,7 +167,7 @@ export const SecretField: React.FC<{
           spellCheck={false}
           disabled={busy}
         />
-        <SaveReset dirty={!!value.trim()} saving={busy} onSave={save} onReset={() => setValue('')} small saveClassName="key-save" resetClassName="key-reset" />
+        <SaveReset dirty={typed} saving={busy} onSave={save} onReset={() => setValue('')} small saveClassName="key-save" resetClassName="key-reset" />
         {onCancel && (
           <Button kind="secondary" small className="key-cancel" onClick={onCancel} disabled={busy}>
             Cancel

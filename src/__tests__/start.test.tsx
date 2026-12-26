@@ -11,7 +11,7 @@ import { FOLDER_CHECK_POLL_MS, LiveDataSource } from '../data/LiveDataSource';
 import { resetClock } from '../data/liveStatus';
 import { buildTurns } from '../data/turns';
 import { CockpitEvent } from '../types';
-import { folderInput, folderNames, folderRows, openFolders, choose as chooseOpt, click, continuedLine, ev, flush, openMore, optionsOf, panelOpen, render, rowSession, selectIn, shownSession, untilAdvanced } from './helpers';
+import { fieldNames, folderInput, folderNames, folderRows, openFolders, choose as chooseOpt, click, continuedLine, ev, flush, optionsOf, panelOpen, render, rowSession, selectIn, shownSession, untilAdvanced } from './helpers';
 
 const BASE = 'http://cockpit.test';
 
@@ -1911,25 +1911,12 @@ describe('The prompt box', () => {
 });
 
 describe('Agents', () => {
-  const formLabels = (r: { container: HTMLElement }) =>
-    Array.from(r.container.querySelectorAll('.agent-form .ad-set :is(label, .nd-field) > span:first-child')).map((x) => x.textContent);
-
-  it('+ Agent opens the form: Name, From, Model, then the rest, and nothing that does not work', async () => {
+  it('+ Agent opens the form, whole, and nothing that does not work', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
     const r = await mount(svc);
     await click(r.container.querySelector('#agents button.add-agent'));
     await settle();
-    await openMore(r.container);
-    expect(formLabels(r)).toEqual([
-      'Name',
-      'From',
-      'Model (optional)',
-      'Description (optional)',
-      'Access',
-      'Setup',
-      'Mode',
-      'Box',
-    ]);
+    expect(fieldNames()).toEqual(['From', 'Name', 'Access', 'Model (optional)', 'Description (optional)', 'Mode', 'Setup']);
     const form = r.container.querySelector('.agent-form')!;
     // A harness or an access the service marks not available is left out, not shown disabled.
     expect((await optionsOf(form, 'from')).map((o) => o[0])).not.toContain('harness:opencode');
@@ -1937,8 +1924,8 @@ describe('Agents', () => {
     expect(form.textContent).not.toMatch(/Not available yet|coming soon/i);
     expect(form.querySelector('select')).toBeNull();
     // A subscription agent starts with no model, so the harness picks its
-    // own; the name follows harness and model.
-    expect((form.querySelector('input[name="name"]') as HTMLInputElement).value).toBe('Claude Code');
+    // own; the name is From's, or a free one near it.
+    expect((form.querySelector('input[name="name"]') as HTMLInputElement).value).toBe('Claude Code 2');
     const models = (await optionsOf(form, 'model')).map((o) => o[0]);
     expect(models).toEqual(['sonnet', 'opus', 'haiku', '']);
     r.unmount();
@@ -1958,16 +1945,15 @@ describe('Agents', () => {
     const r = await mount(svc);
     await click(r.container.querySelector('#agents button.add-agent'));
     await settle();
-    await openMore(r.container);
     const form = () => r.container.querySelector('.agent-form')!;
     expect(selectIn(form(), 'model')).toBeNull();
     const model = form().querySelector('input[name="model"]') as HTMLInputElement;
     expect(model.value).toBe('');
     expect(model.placeholder).toBe("Codex's default");
-    expect((form().querySelector('input[name="name"]') as HTMLInputElement).value).toBe('Codex');
+    expect((form().querySelector('input[name="name"]') as HTMLInputElement).value).toBe('Codex 2');
     await submitForm(form());
     const post = svc.reqs.find((q) => q.path === '/api/v0/agents' && q.method === 'POST');
-    expect(post?.body).toEqual({ name: 'Codex', harness: 'codex', access: 'subscription', mode: 'direct', home: 'person' });
+    expect(post?.body).toEqual({ name: 'Codex 2', harness: 'codex', access: 'subscription', mode: 'direct', home: 'person' });
     r.unmount();
   });
 
@@ -1976,21 +1962,20 @@ describe('Agents', () => {
     const r = await mount(svc);
     await click(r.container.querySelector('#agents button.add-agent'));
     await settle();
-    await openMore(r.container);
     const form = () => r.container.querySelector('.agent-form')!;
     await click(form().querySelector('[data-access="openrouter"]'));
     expect(selectIn(form(), 'model')).toBeNull();
     const model = form().querySelector('input[name="model"]') as HTMLInputElement;
     expect(model.value).toBe('deepseek/deepseek-v4.1-flash');
     await setValue(model, 'qwen/qwen3-coder:free');
-    expect((form().querySelector('input[name="name"]') as HTMLInputElement).value).toBe('Claude Code · qwen/qwen3-coder:free');
+    expect((form().querySelector('input[name="name"]') as HTMLInputElement).value).toBe('Claude Code 2');
     // No key variable field: the OpenRouter key is set on Models only.
     expect(form().querySelector('input[name="key_env"]')).toBeNull();
     expect(form().querySelector('details.ad-advanced')).toBeNull();
     await submitForm(form());
     const post = svc.reqs.find((q) => q.path === '/api/v0/agents' && q.method === 'POST');
     expect(post?.body).toEqual({
-      name: 'Claude Code · qwen/qwen3-coder:free',
+      name: 'Claude Code 2',
       harness: 'claude',
       access: 'openrouter',
       model: 'qwen/qwen3-coder:free',
@@ -2002,7 +1987,7 @@ describe('Agents', () => {
     expect(r.container.querySelector('.agent-form')).toBeNull();
     await settle();
     const rows = Array.from(r.container.querySelectorAll('#agents [data-agent]')).map((x) => x.textContent);
-    expect(rows.some((t) => t!.includes('Claude Code · qwen/qwen3-coder:free') && t!.includes('OpenRouter · qwen/qwen3-coder:free'))).toBe(true);
+    expect(rows.some((t) => t!.includes('Claude Code 2') && t!.includes('OpenRouter · qwen/qwen3-coder:free'))).toBe(true);
     r.unmount();
   });
 
@@ -2011,7 +1996,6 @@ describe('Agents', () => {
     const r = await mount(svc);
     await click(r.container.querySelector('#agents button.add-agent'));
     await settle();
-    await openMore(r.container);
     const form = () => r.container.querySelector('.agent-form')!;
     await setValue(form().querySelector('input[name="name"]'), 'Codex');
     await chooseOpt(form(), 'model', 'haiku');
@@ -2034,7 +2018,6 @@ describe('Agents', () => {
     const r = await mount(svc);
     await click(r.container.querySelector('#agents button.add-agent'));
     await settle();
-    await openMore(r.container);
     await submitForm(r.container.querySelector('.agent-form'));
     // Every field and choice sits in one disabled fieldset (a browser disables
     // all of them; jsdom does not say so per control), and each button under it,

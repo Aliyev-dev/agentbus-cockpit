@@ -167,8 +167,10 @@ export const Select: React.FC<{
   variant?: 'field' | 'quiet' | 'icon';
   className?: string;
   title?: string;
+  // The field's help (FieldLabel), for a screen reader.
+  help?: string;
   align?: 'left' | 'right';
-}> = ({ name, label, value, options, onChange, placeholder, disabled, variant = 'field', className, title, align }) => {
+}> = ({ name, label, value, options, onChange, placeholder, disabled, variant = 'field', className, title, help, align }) => {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const btn = useRef<HTMLButtonElement>(null);
@@ -247,6 +249,7 @@ export const Select: React.FC<{
         name={name}
         value={value}
         aria-label={label}
+        aria-description={help}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={open ? menuId : undefined}
@@ -339,6 +342,8 @@ export const Combo: React.FC<{
   invalid?: boolean;
   // The id of the text that says why it is invalid.
   describedBy?: string;
+  // The field's help (FieldLabel), for a screen reader.
+  help?: string;
   inputRef?: (el: HTMLInputElement | null) => void;
 }> = ({
   name,
@@ -358,6 +363,7 @@ export const Combo: React.FC<{
   empty,
   invalid,
   describedBy,
+  help,
   inputRef,
 }) => {
   const [open, setOpen] = useState(false);
@@ -432,6 +438,7 @@ export const Combo: React.FC<{
         aria-autocomplete="list"
         aria-invalid={invalid || undefined}
         aria-describedby={describedBy}
+        aria-description={help}
         className={className}
         value={value}
         placeholder={placeholder}
@@ -559,8 +566,10 @@ export const Seg: React.FC<{
   onChange: (v: string) => void;
   // The attribute each option carries its value in, for tests and styles.
   dataKey?: string;
-}> = ({ label, value, options, onChange, dataKey }) => (
-  <span className="nd-seg" role="radiogroup" aria-label={label}>
+  // The field's help (FieldLabel), for a screen reader.
+  help?: string;
+}> = ({ label, value, options, onChange, dataKey, help }) => (
+  <span className="nd-seg" role="radiogroup" aria-label={label} aria-description={help}>
     {options.map((o) => (
       <button
         type="button"
@@ -696,9 +705,11 @@ export const KindPill: React.FC<{ kind: 'agent' | 'command'; title?: string }> =
 
 // FieldLabel is a form field's name, in both dialogs. A field the form
 // accepts empty says "(optional)" after its name, muted: drawn here only, so
-// every optional field is marked one way. A required one carries no mark.
-export const FieldLabel: React.FC<{ name: string; optional?: boolean; id?: string }> = ({ name, optional, id }) => (
-  <span id={id}>
+// every optional field is marked one way. A required one carries no mark. help is
+// what the field is for, on hover over the label; its control gets the same text,
+// for a screen reader.
+export const FieldLabel: React.FC<{ name: string; optional?: boolean; id?: string; help?: string }> = ({ name, optional, id, help }) => (
+  <span id={id} title={help}>
     {name}
     {optional && (
       <>

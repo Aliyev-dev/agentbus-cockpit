@@ -7,7 +7,7 @@ import { ConfirmDialog, Dialog, DialogBody } from '../components/Dialog';
 import { NewSessionDialog } from '../components/NewSessionDialog';
 import { FolderInfo, foldersToOffer } from '../data/folders';
 import { Harness, SavedAgent } from '../types';
-import { click, flush, openMore, render } from './helpers';
+import { click, fieldNames, flush, render } from './helpers';
 
 it('an input method keeps its Escape: the form around the field stays open', async () => {
   const onClose = vi.fn();
@@ -116,8 +116,6 @@ describe('both dialogs', () => {
     for (const open of [agentDialog, sessionDialog]) {
       const r = await open();
       await flush();
-      await openMore();
-      await openMore();
       const fields = textFields();
       expect(fields.length).toBeGreaterThan(1);
       for (const f of fields) expect(f.placeholder, f.name).not.toBe('');
@@ -129,7 +127,6 @@ describe('both dialogs', () => {
     for (const open of [agentDialog, sessionDialog]) {
       const r = await open();
       await flush();
-      await openMore();
       const marks = [...document.querySelectorAll('.new-dialog .field-optional')];
       expect(marks.length).toBeGreaterThan(0);
       for (const m of marks) {
@@ -156,7 +153,6 @@ describe('New agent', () => {
   it('says Model’s default once, in its placeholder', async () => {
     const r = await agentDialog();
     await flush();
-    await openMore();
     const model = document.querySelector<HTMLInputElement>('.new-dialog input[name="model"]')!;
     const said = [model.placeholder, document.querySelector('.new-dialog')!.textContent ?? ''].join(' ').match(/default/gi) ?? [];
     expect(said.length).toBe(1);
@@ -164,18 +160,7 @@ describe('New agent', () => {
     r.unmount();
   });
 
-  it('calls the mode Mode, with one muted line for the one chosen', async () => {
-    const r = await agentDialog();
-    await flush();
-    await openMore();
-    const field = document.querySelector('.new-dialog [data-mode]')!.closest('.nd-field')!;
-    expect(field.querySelector(':scope > span:first-child')!.textContent).toBe('Mode');
-    expect(field.querySelectorAll('.nd-note').length).toBe(1);
-    expect(document.querySelector('.new-dialog')!.textContent).not.toContain('Where it runs');
-    r.unmount();
-  });
-
-  it('has every field as a plain row, no heading, and a wrong sign-in as a row', async () => {
+  it('has every field as a plain row, no heading, and a wrong sign-in under Access', async () => {
     const r = await render(
       <AgentsDialog
         loadHarnesses={async () => HARNESSES}
@@ -186,15 +171,12 @@ describe('New agent', () => {
       />
     );
     await flush();
-    await openMore();
-    // Every field a direct row of the form: no group, no heading.
-    const set = document.querySelector('.new-dialog .ad-set')!;
-    expect([...set.querySelectorAll(':scope > :is(label, .nd-field) > span:first-child, :scope > .nd-field > .ad-role-row > label > span')].map((s) => s.textContent)).toEqual(['Name', 'From', 'Model (optional)', 'Description (optional)', 'Access', 'Setup', 'Mode', 'Box']);
-    expect(document.querySelector('.new-dialog .ad-run, .new-dialog .pg-ctl-h, .new-dialog h3')).toBeNull();
-    // The sign-in block, a row among the fields: whose, and what is wrong.
-    const block = set.querySelector(':scope > .sign-in-row')!;
-    expect(block.textContent).toBe("Claude Code's sign-inSign in to Claude Code on mac.");
-    expect(block.querySelector('[data-state]')).not.toBeNull();
+    // Every field a direct row of the form: no group, no heading. One access is no
+    // choice, so it has no name: only what is wrong with it shows.
+    expect(fieldNames()).toEqual(['From', 'Name', '', 'Model (optional)', 'Description (optional)', 'Mode', 'Setup']);
+    expect(document.querySelector('.new-dialog h3')).toBeNull();
+    expect(document.querySelector('.ad-access')!.textContent).toBe('Sign in to Claude Code on mac.');
+    expect(document.querySelector('.ad-access [data-access]')).toBeNull();
     r.unmount();
   });
 });

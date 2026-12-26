@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The mode moves onto the agent (0.6.15, DESIGN_authority item 2): the agent
-// dialog has Mode behind More, Direct for a new agent (people make the
+// dialog has Mode, Direct for a new agent (people make the
 // chiefs, which run Direct), always saved as mode; a turn its session gives
 // more room than the agent's mode is refused with 409, shown in the API's
 // words with a link to the agent.
@@ -13,7 +13,7 @@ import { modeRefused } from '../data/agentMode';
 import { AgentCreate } from '../data/packages';
 import { createEmptyUsage } from '../data/turns';
 import { AgentFields, Harness, SavedAgent, SessionDetail } from '../types';
-import { click, flush, openMore, render, unmountAll } from './helpers';
+import { click, flush, render, unmountAll } from './helpers';
 
 const HARNESSES: Harness[] = [
   { name: 'claude', label: 'Claude Code', found: true, runners: [], access: [{ kind: 'subscription', label: 'Claude subscription', models: ['opus'], any_model: true }] } as Harness,
@@ -35,37 +35,19 @@ const dialog = (p: { edit?: SavedAgent; createAgent?: (f: AgentCreate) => Promis
       edit={p.edit}
     />
   );
-const labels = () =>
-  Array.from(document.querySelectorAll('.agent-form .ad-set :is(.nd-field, label) > span:first-child')).map((s) => s.textContent);
 const picked = () => document.querySelector('.agent-form [data-mode][aria-checked="true"]')?.getAttribute('data-mode');
 
 describe('the agent dialog’s Mode', () => {
-  const note = () => document.querySelector('.agent-form [data-mode]')!.closest('.nd-field')!.querySelector('.nd-note')!.textContent;
-
-  it('sits behind More with no (optional) mark; Direct for a new agent', async () => {
+  it('is Direct for a new agent, with two choices, and its hover says where the edits land', async () => {
     const r = await dialog({});
     await flush();
-    await openMore();
-    expect(labels()).toEqual(['Name', 'From', 'Model (optional)', 'Description (optional)', 'Access', 'Setup', 'Mode', 'Box']);
     expect(picked()).toBe('direct');
-    expect(note()).toBe('Its edits land in your folder.');
-    r.unmount();
-  });
-
-  it('has two choices, and each says only where the edits land', async () => {
-    const r = await dialog({});
-    await flush();
-    await openMore();
     expect([...document.querySelectorAll('.agent-form [data-mode]')].map((x) => x.textContent)).toEqual(['Direct', 'Copy']);
-    const lines: Record<string, string | null> = {};
-    for (const m of ['copy', 'direct']) {
-      await click(document.querySelector(`.agent-form [data-mode="${m}"]`));
-      lines[m] = note();
-    }
-    expect(lines).toEqual({
-      direct: 'Its edits land in your folder.',
-      copy: 'Its edits land in a copy of your folder.',
-    });
+    const field = document.querySelector('.agent-form [data-mode]')!.closest('.nd-field')!;
+    const help = 'Direct: its edits land in your folder. Copy: its edits land in a copy of your folder.';
+    expect(field.querySelector(':scope > span')!.getAttribute('title')).toBe(help);
+    expect(field.querySelector('[role="radiogroup"]')!.getAttribute('aria-description')).toBe(help);
+    expect(field.querySelector('.nd-note')).toBeNull();
     r.unmount();
   });
 
@@ -77,7 +59,6 @@ describe('the agent dialog’s Mode', () => {
     ] as Array<[SavedAgent, string]>) {
       const r = await dialog({ edit });
       await flush();
-      await openMore();
       expect(picked()).toBe(want);
       r.unmount();
     }
@@ -95,7 +76,6 @@ describe('the mode is saved', () => {
       const createAgent = vi.fn(async (f: AgentCreate) => ({ ...f, id: 'ag_new' }) as SavedAgent);
       const r = await dialog({ createAgent });
       await flush();
-      await openMore();
       if (pick) await click(document.querySelector(`.agent-form [data-mode="${pick}"]`));
       await submit();
       expect(createAgent).toHaveBeenCalledTimes(1);
@@ -125,7 +105,6 @@ describe('the mode is saved', () => {
     const updateAgent = vi.fn(async (_id: string, f: AgentFields) => ({ ...f, id: 'ag_b' }) as SavedAgent);
     const e = await dialog({ edit: AGENT, updateAgent });
     await flush();
-    await openMore();
     await submit();
     expect(updateAgent).toHaveBeenCalledWith('ag_b', expect.objectContaining({ mode: 'copy' }));
     e.unmount();
