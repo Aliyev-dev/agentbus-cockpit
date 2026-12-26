@@ -97,8 +97,8 @@ export function folderPaths(sessions: Pick<SessionSummary, 'folder' | 'folder_re
 const partsOf = (path: string) => path.split('/').filter(Boolean);
 
 // What a folder is called among others: its name, and for two of one name as
-// much of the path before it as tells them apart. The end of its reference where
-// no path is known, or the paths are one.
+// much of the path before it as tells them apart. Where no path is known, or the
+// paths are one, as much of the end of its reference.
 export function folderName(f: FolderInfo, among: FolderInfo[], paths: ReadonlyMap<string, string> | undefined): string {
   const same = among.filter((x) => x.name === f.name && x.ref !== f.ref);
   if (f.name && same.length === 0) return f.name;
@@ -108,5 +108,7 @@ export function folderName(f: FolderInfo, among: FolderInfo[], paths: ReadonlyMa
     const label = mine.slice(-n).join('/');
     if (others.every((o) => o.slice(-n).join('/') !== label)) return label;
   }
-  return `${f.name} · ${f.ref.slice(-4)}`;
+  let end = 4;
+  while (end < f.ref.length && same.some((x) => x.ref.slice(-end) === f.ref.slice(-end))) end++;
+  return `${f.name} · ${f.ref.slice(-end)}`;
 }

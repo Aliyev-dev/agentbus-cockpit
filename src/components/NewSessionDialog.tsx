@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { FolderInfo, folderName, foldersToOffer, lastMachine, RECENT_KEEP } from '../data/folders';
 import { agentMode } from '../data/agentMode';
 import { Harness, RunnerInfo, SavedAgent, SessionSetup } from '../types';
@@ -49,6 +49,9 @@ interface NewSessionDialogProps {
   // resolves to the new folder's path. Absent: no New folder.
   makeFolder?: (machine: string | undefined, path: string, name: string) => Promise<string>;
 }
+
+// A path as the service takes one; any other text is a name.
+const isPath = (text: string) => /^\s*(\/|~\s*$|~\/)/.test(text);
 
 // A refused typed folder, in plain words. The service's own text is written
 // for programs (it names fields and endpoints), so the dialog says what the
@@ -211,6 +214,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const [checking, setChecking] = useState(false);
   // Start was pressed with something missing: the missing field says so.
   const [tried, setTried] = useState(false);
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
 
   // An agent whose harness the service does not find cannot start here. With
@@ -243,7 +247,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const filled = (w: Where | null) => !!w && ('ref' in w || w.path.trim() !== '');
   const hasWhere = wheres.every(filled);
   // What is typed is neither a path nor a folder's name: it names no place.
-  const isNowhere = (w: Where | null) => !!w && 'path' in w && w.path.trim() !== '' && !/^\s*[/~]/.test(w.path);
+  const isNowhere = (w: Where | null) => !!w && 'path' in w && w.path.trim() !== '' && !isPath(w.path);
   // Several folders are one per row, on one machine: the service refuses the
   // same folder twice, and folders of two machines.
   const keyOf = (w: Where | null) => (!w ? '' : 'ref' in w ? `ref:${w.ref}` : `path:${cleanPath(w.path)}`);
@@ -363,12 +367,13 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                     }}
                     label={several ? `Folder ${i + 1}` : 'Folder'}
                     invalid={bad}
+                    describedBy={dup || nowhere ? `${errorId}-${i}` : undefined}
                     className={bad ? 'invalid' : undefined}
                     value={rowText(w)}
                     // A folder's whole name, typed, is that folder.
                     onChange={(text) => {
-                      const named = folders.find((f) => labelOf(f) === text);
-                      setRow(i, named ? { ref: named.ref, machine: named.machine } : { path: text });
+                      const [named, ...more] = isPath(text) ? [] : folders.filter((f) => labelOf(f) === text);
+                      setRow(i, named && more.length === 0 ? { ref: named.ref, machine: named.machine } : { path: text });
                     }}
                     suggestions={[]}
                     choices={choices}
@@ -376,7 +381,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                     onPick={(ref) => setRow(i, { ref, machine: folders.find((f) => f.ref === ref)?.machine })}
                     max={RECENT_KEEP}
                     // A path stands for itself; a name is only a way to find a folder.
-                    firstMatch={!/^\s*[/~]/.test(rowText(w))}
+                    firstMatch={!isPath(rowText(w))}
                     empty={reading ? <Loading /> : undefined}
                     placeholder={folders.length > 0 ? 'Type a name or a path' : 'Path to a folder'}
                   />
@@ -405,12 +410,12 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                   )}
                 </div>
                 {dup && (
-                  <Notice kind="error" className="nd-dup">
+                  <Notice kind="error" className="nd-dup" role="alert" id={`${errorId}-${i}`}>
                     This folder is already in the list.
                   </Notice>
                 )}
                 {nowhere && (
-                  <Notice kind="error" className="nd-nowhere">
+                  <Notice kind="error" className="nd-nowhere" role="alert" id={`${errorId}-${i}`}>
                     <WithCode text="No folder has that name. Pick one, or type a path that starts with `/` or `~/`." />
                   </Notice>
                 )}

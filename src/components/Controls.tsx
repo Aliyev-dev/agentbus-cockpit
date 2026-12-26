@@ -292,13 +292,17 @@ export interface ComboChoice {
 }
 
 // How well a picker's choice answers what is typed: a name or path that is it,
-// then a name that holds it, then the search text. -1: not at all.
-function matchRank(c: ComboChoice, q: string): number {
+// then one that is it in other capitals, then a name that holds it, then the
+// search text. -1: not at all.
+function matchRank(c: ComboChoice, text: string): number {
+  const is = (s: string) => [c.label, ...(c.search ?? '').split('\n')].some((x) => x === s);
+  if (is(text)) return 0;
+  const q = text.toLowerCase();
   const label = c.label.toLowerCase();
   const search = (c.search ?? '').toLowerCase();
-  if (label === q || search.split('\n').includes(q)) return 0;
-  if (label.includes(q)) return 1;
-  return search.includes(q) ? 2 : -1;
+  if (label === q || search.split('\n').includes(q)) return 1;
+  if (label.includes(q)) return 2;
+  return search.includes(q) ? 3 : -1;
 }
 
 // Combo is a text field with suggestions in the same menu: any text may be
@@ -332,6 +336,8 @@ export const Combo: React.FC<{
   // Said in the menu while it has no choice, such as while they are read.
   empty?: React.ReactNode;
   invalid?: boolean;
+  // The id of the text that says why it is invalid.
+  describedBy?: string;
   inputRef?: (el: HTMLInputElement | null) => void;
 }> = ({
   name,
@@ -350,10 +356,12 @@ export const Combo: React.FC<{
   firstMatch,
   empty,
   invalid,
+  describedBy,
   inputRef,
 }) => {
   const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(-1);
+  // The row moved to, by its value: the list can change while it is open.
+  const [activeValue, setActiveValue] = useState<string | null>(null);
   // The list filters by what the person typed since it opened, never by a
   // value picked from it; a pick closes it, and focus returning does not
   // open it again.
@@ -365,7 +373,7 @@ export const Combo: React.FC<{
   const q = typed ? value.trim().toLowerCase() : '';
   const options: Option[] = onPick
     ? (choices ?? [])
-        .map((c) => ({ c, rank: q ? matchRank(c, q) : 0 }))
+        .map((c) => ({ c, rank: q ? matchRank(c, value.trim()) : 0 }))
         .filter((x) => x.rank >= 0)
         .sort((a, b) => a.rank - b.rank)
         .slice(0, max)
@@ -382,8 +390,10 @@ export const Combo: React.FC<{
         .filter((s) => !q || ((s.toLowerCase().includes(q) || !!labels?.[s]?.toLowerCase().includes(q)) && s.toLowerCase() !== q))
         .map((s) => (labels?.[s] ? { value: s, label: labels[s], hint: s } : { value: s, label: s }));
   const shown = open && (options.length > 0 || !!empty) && !disabled;
-  // The row Enter takes: the one moved to, else a picker's best match.
-  const at = active < 0 && firstMatch && q && options.length > 0 ? 0 : active;
+  // The row Enter takes: the one moved to, else a picker's best match. A row
+  // moved to that left the list is no row.
+  const best = activeValue === null && firstMatch && q && options.length > 0;
+  const at = best ? 0 : options.findIndex((o) => o.value === activeValue);
   // A picker starts afresh each time: what was typed before it closed no
   // longer filters.
   const close = () => {
@@ -420,6 +430,7 @@ export const Combo: React.FC<{
         aria-activedescendant={shown && options[at] ? optionId(menuId, at) : undefined}
         aria-autocomplete="list"
         aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
         className={className}
         value={value}
         placeholder={placeholder}
@@ -433,8 +444,7 @@ export const Combo: React.FC<{
             return;
           }
           setTyped(false);
-          // The whole list shows again, so the old row is another option.
-          setActive(-1);
+          setActiveValue(null);
           setOpen(true);
         }}
         // A click on the field opens the list again after Escape or a pick
@@ -444,16 +454,19 @@ export const Combo: React.FC<{
           // choices again.
           if ((onPick ? shown : open) || disabled) return;
           setTyped(false);
-          setActive(-1);
+          setActiveValue(null);
           setOpen(true);
         }}
         onChange={(e) => {
           onChange(e.target.value);
           setTyped(true);
           setOpen(true);
-          setActive(-1);
+          setActiveValue(null);
         }}
         onKeyDown={(e) => {
+          // Keys while an input method composes are its own (Safari reports the
+          // Enter that ends it as keyCode 229).
+          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
           if (e.key === 'Escape' && shown) {
             e.preventDefault();
             e.stopPropagation();
@@ -464,25 +477,17 @@ export const Combo: React.FC<{
             // A closed picker opens on its first row.
             if (onPick && !shown) {
               setTyped(false);
-              return setActive(0);
+              return setActiveValue(choices?.[0]?.value ?? null);
             }
             const n = options.length;
             const down = e.key === 'ArrowDown';
             // From no option: down is the first, up the last. The ends wrap.
             if (!n) return;
             const next = at < 0 ? (down ? 0 : n - 1) : (at + (down ? 1 : -1) + n) % n;
-            setActive(next);
+            setActiveValue(options[next].value);
           } else if (e.key === 'Tab') {
             close();
-          } else if (
-            // Enter that confirms an IME candidate (Safari reports it as keyCode 229) is the input method's.
-            e.key === 'Enter' &&
-            !e.nativeEvent.isComposing &&
-            e.nativeEvent.keyCode !== 229 &&
-            shown &&
-            at >= 0 &&
-            at < options.length
-          ) {
+          } else if (e.key === 'Enter' && shown && at >= 0) {
             e.preventDefault();
             take(options[at].value);
           }
@@ -500,7 +505,7 @@ export const Combo: React.FC<{
           active={at}
           empty={empty}
           keepFocus={!!onPick}
-          setActive={setActive}
+          setActive={(n) => setActiveValue(options[n]?.value ?? null)}
           onPick={(v) => {
             take(v);
             picked.current = true;

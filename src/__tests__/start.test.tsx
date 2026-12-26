@@ -3411,9 +3411,55 @@ describe('The folder picker: the folders used last first, the rest by typing', (
     expect(r.container.querySelector('.new-dialog')).not.toBeNull();
     expect(dialog.querySelector('.nd-nowhere')?.textContent).toBe('No folder has that name. Pick one, or type a path that starts with / or ~/.');
     expect(input.getAttribute('aria-invalid')).toBe('true');
+    // Said to a screen reader as it appears, and again with the field.
+    expect(dialog.querySelector('.nd-nowhere')!.getAttribute('role')).toBe('alert');
+    expect(input.getAttribute('aria-describedby')).toBe(dialog.querySelector('.nd-nowhere')!.id);
     expect(workspaceBody(svc)).toBeUndefined();
     await setValue(input, 'proj10');
     expect(dialog.querySelector('.nd-nowhere')).toBeNull();
+    r.unmount();
+  });
+
+  const withFolders = async (folders: object[]) => {
+    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders });
+    const r = await mount(svc);
+    await click(r.container.querySelector('#sessions button.new-session'));
+    await settle();
+    return { svc, r, dialog: r.container.querySelector('.new-dialog')! };
+  };
+
+  it('Enter on a whole name keeps that folder, also beside one used later in other capitals', async () => {
+    const { svc, r, dialog } = await withFolders([
+      { ref: 'fld_00000000000000aa', name: 'App', used: '2026-11-05T09:00:00Z' },
+      { ref: 'fld_00000000000000bb', name: 'app', used: '2026-10-05T09:00:00Z' },
+    ]);
+    const input = folderInput(dialog);
+    await setValue(input, 'app');
+    expect(folderNames()).toEqual(['app', 'App']);
+    await key(input, 'Enter');
+    await startWith(r, dialog, 'go');
+    expect(workspaceBody(svc)).toMatchObject({ folder_ref: 'fld_00000000000000bb' });
+    r.unmount();
+  });
+
+  it('~ is the home, never a folder of that name', async () => {
+    const { svc, r, dialog } = await withFolders([{ ref: 'fld_00000000000000aa', name: '~', used: '2026-11-05T09:00:00Z' }]);
+    await setValue(folderInput(dialog), '~');
+    await startWith(r, dialog, 'go');
+    expect(workspaceBody(svc)).toMatchObject({ folder: '~' });
+    r.unmount();
+  });
+
+  it('two folders that would read the same are told apart, and typing one takes that one', async () => {
+    const { svc, r, dialog } = await withFolders([
+      { ref: 'fld_000000000001abcd', name: 'app', used: '2026-11-05T09:00:00Z' },
+      { ref: 'fld_000000000002abcd', name: 'app', used: '2026-10-05T09:00:00Z' },
+    ]);
+    await openFolders(dialog);
+    expect(folderNames()).toEqual(['app · 1abcd', 'app · 2abcd']);
+    await setValue(folderInput(dialog), 'app · 2abcd');
+    await startWith(r, dialog, 'go');
+    expect(workspaceBody(svc)).toMatchObject({ folder_ref: 'fld_000000000002abcd' });
     r.unmount();
   });
 
