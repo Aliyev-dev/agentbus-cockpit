@@ -134,12 +134,23 @@ describe('which readings show', () => {
       expect(usageOf(codex, list, [runner('r1')], now)?.map((p) => p.used_percent)).toEqual([68]);
     }
   });
-  it('shows the newest reading of a window, whichever runner read it and though an older one had less left', () => {
-    for (const other of ['r1', 'r2']) {
-      for (const u of both(on('r1', { used_percent: 90, read_at: iso(minutes(-60)) }), on(other, { used_percent: 5 }))) {
-        expect(shown(u, [runner('r1'), runner('r2')])).toEqual([95]);
-      }
+  it("keeps each runner's newest reading of a window, though an older one had less left", () => {
+    for (const u of both(on('r1', { used_percent: 90, read_at: iso(minutes(-60)) }), on('r1', { used_percent: 5 }))) {
+      expect(shown(u, [runner('r1')])).toEqual([95]);
     }
+  });
+  it('shows the lower of two current readings: they may be of two accounts', () => {
+    for (const u of both(on('r1', { used_percent: 99, read_at: iso(minutes(-60)) }), on('r2', { used_percent: 5 }))) {
+      expect(shown(u, [runner('r1'), runner('r2')])).toEqual([1]);
+    }
+  });
+  it('lets a newer reading of the window replace a stale one, from another runner too', () => {
+    for (const u of both(on('r1', { used_percent: 99, read_at: iso(minutes(-1009)) }), on('r2', { used_percent: 5 }))) {
+      expect(shown(u, [runner('r1'), runner('r2')])).toEqual([95]);
+    }
+    // With no newer one, a stale reading is the best known.
+    expect(shown([on('r1', { used_percent: 99, read_at: iso(minutes(-1009)) })], [runner('r1')])).toEqual([1]);
+    expect(shown([on('r1', { used_percent: 99, read_at: iso(minutes(-1009)) }), on('r2', noNumber)], [runner('r1'), runner('r2')])).toEqual([1]);
   });
   it("shows codex's plan as its newest readings say, with nothing of a window that has reset", () => {
     // As GET /api/v0/plan-usage gave it on 2026-12-26: the VM's readings are

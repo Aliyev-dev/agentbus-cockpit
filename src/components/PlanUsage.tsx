@@ -25,9 +25,10 @@ export function usageOf(
 
 // planOf is one tool's plan, one reading per window length, shortest first
 // (a window of unknown length stands alone, last), or undefined when there is
-// none. Each window shows its newest reading, whichever runner read it: they
-// read one plan. Of two windows of one length, the one with the least left
-// shows. A reading whose window has reset since is left out: it says nothing
+// none. Two runners may read one account or two, and not every tool names
+// its account. So a reading that is stale (below) gives way to a newer one of
+// its window, whichever runner read that; and of those left, each length
+// shows the one with the least left. A reading whose window has reset since is left out: it says nothing
 // about now. So is a reading whose runner is not listed, and every reading
 // that names a runner while the list is not known (not read yet, or its read
 // failed): nothing says it still holds.
@@ -39,12 +40,15 @@ export function planOf(
   const listed = new Set(runners?.map((r) => r.id));
   const current = (sub?.usage ?? []).filter((p) => (!p.runner || listed.has(p.runner)) && !isReset(p, now));
   // A reading with no number says nothing, so it replaces no known one.
-  const newest = pick(current, (p) => p.window, (p, q) => {
+  const newest = pick(current, (p) => JSON.stringify([p.runner, p.window]), (p, q) => {
     const known = percentLeft(p) !== undefined;
     if (known !== (percentLeft(q) !== undefined)) return known;
     return new Date(p.read_at).getTime() > new Date(q.read_at).getTime();
   });
-  const least = pick(newest, (p) => p.window_minutes || p.window, (p, q) => (percentLeft(p) ?? Infinity) < (percentLeft(q) ?? Infinity));
+  const newer = (p: PlanReading, q: PlanReading) =>
+    q.window === p.window && percentLeft(q) !== undefined && new Date(q.read_at).getTime() > new Date(p.read_at).getTime();
+  const holds = newest.filter((p) => !stale(p, now) || !newest.some((q) => newer(p, q)));
+  const least = pick(holds, (p) => p.window_minutes || p.window, (p, q) => (percentLeft(p) ?? Infinity) < (percentLeft(q) ?? Infinity));
   if (least.length === 0) return undefined;
   const len = (p: PlanReading) => p.window_minutes || Infinity;
   return least.sort((a, b) => len(a) - len(b));
