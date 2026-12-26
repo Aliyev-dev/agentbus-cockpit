@@ -35,7 +35,7 @@ import { ApplyPanel, MERGE_REQUEST, refusedTooBig, reviewRequest } from './compo
 import { RightPanel, usePanelTabs } from './components/RightPanel';
 import { recordFileName, saveRecord } from './data/exportRecord';
 import { SessionsColumn } from './components/SessionsColumn';
-import { ARCHIVE_KINDS, ARCHIVED, useArchive } from './data/lifecycle';
+import { ARCHIVE_KINDS, ARCHIVED, ArchiveSaid, eventSaid, saidAfter, useArchive, withSaid } from './data/lifecycle';
 import { FolderInfo, folderPaths, FoldersContext, rememberMachine } from './data/folders';
 import { ReplayDataSource } from './data/ReplayDataSource';
 import { applyList, countedIn, isNewerList, ListCursor, StreamedCost, streamedCost } from './data/sessionList';
@@ -53,7 +53,7 @@ import { useCommands } from './data/commands';
 import { addRun } from './data/shell';
 import { sessionAgent } from './data/sessionAgent';
 import { startsWithoutWorkspace } from './data/sessionStart';
-import { addStreamedCost, addTurnEvents, createEmptyUsage, turnDetail } from './data/turns';
+import { addStreamedCost, addTurnEvents, createEmptyUsage, turnDetail, turnOrigin } from './data/turns';
 import {
   ApplyPreview,
   CockpitEvent,
@@ -495,30 +495,18 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // An agent's name for a screen: a saved agent's, else its harness's.
   const nameOf = (id?: string) => (id ? agentNameOf(id, savedAgents) : undefined);
   // An archived session is hidden by default, shown with "Show archived".
-  // archivedOverride holds what an Archive/Unarchive click just did, so the
-  // row reflects it before the list is read again. A later session.archived
-  // (a message brought it back) replaces it.
   const [showArchived, setShowArchived] = useState(false);
-  const [archivedOverride, setArchivedOverride] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  // What was said of an archive and is not in the list yet (data/lifecycle.ts),
+  // and how many reads of the list have begun.
+  const [archiveSaid, setArchiveSaid] = useState<readonly ArchiveSaid[]>([]);
+  const listReads = useRef(0);
   // Moves when an archive, or what a machine removed for one, is recorded.
   const [archiveRev, setArchiveRev] = useState(0);
-  // The sessions of each archive being saved: their rows hide at once, and show
-  // again if it is refused.
-  const [hiding, setHiding] = useState<readonly ReadonlySet<string>[]>([]);
-  const saved = useMemo(
-    () =>
-      (allSessions ?? []).map((s) => {
-        let row = s;
-        const ov = archivedOverride.get(s.id);
-        if (ov !== undefined && !!row.archived !== ov) row = { ...row, archived: ov || undefined };
-        return row;
-      }),
-    [allSessions, archivedOverride]
-  );
-  const sessions = useMemo(
-    () => (hiding.length === 0 ? saved : saved.map((s) => (!s.archived && hiding.some((h) => h.has(s.id)) ? { ...s, archived: true } : s))),
-    [saved, hiding]
-  );
+  // saved leaves out an archive still being saved: its confirm and the header
+  // say what is stored. The rows show it at once.
+  const settledSaid = useMemo(() => archiveSaid.filter((s) => s.settled !== undefined), [archiveSaid]);
+  const saved = useMemo(() => withSaid(allSessions ?? [], settledSaid), [allSessions, settledSaid]);
+  const sessions = useMemo(() => withSaid(allSessions ?? [], archiveSaid), [allSessions, archiveSaid]);
   // The list shows only the sessions the person started (his rule,
   // 2026-12-09): a session another session asked for, a command included, sits
   // under its asker in the tree of asks (data/tree.ts) and is reached from it
@@ -588,7 +576,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     }
   }, [dataSource, shownId, queuedIds, textRetry]);
   const queuedRows: QueuedRow[] | undefined = queueView
-    ? queuedAsked.map((t) => ({ id: t.id, key: t.idempotency_key, agent: t.agent_id ?? t.agent, ahead: t.ahead, notBefore: t.not_before, retry: t.origin?.kind === 'retry', prompt: shownId ? queuedTexts[`${shownId}\n${t.id}`] : undefined, byOthers: !!t.origin, byAgentBus: t.origin?.kind === 'result' || t.origin?.kind === 'retry' }))
+    ? queuedAsked.map((t) => ({ id: t.id, key: t.idempotency_key, agent: t.agent_id ?? t.agent, ahead: t.ahead, notBefore: t.not_before, retry: t.origin?.kind === 'retry', prompt: shownId ? queuedTexts[`${shownId}\n${t.id}`] : undefined, byOthers: !!t.origin, origin: turnOrigin(t.origin) }))
     : undefined;
   const loading = allSessions === null;
   // A session's title, from the sessions the cockpit holds (GET /sessions).
@@ -627,14 +615,16 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
 
   // Show a list. One from the stream's snapshot always wins and starts the
   // buffer over (the stream resends everything after it). A refresh older than
-  // the shown list is ignored.
-  const takeList = (list: SessionList, fromStream: boolean) => {
-    if (fromStream) costBufferRef.current = [];
+  // the shown list is ignored. read is the number of the read it came from.
+  const takeList = (list: SessionList, read: number | 'stream') => {
+    if (read === 'stream') costBufferRef.current = [];
     else if (!isNewerList(listCursorRef.current, list)) return;
     listCursorRef.current = { store: list.store, seq: list.seq };
     const { sessions, buffer } = applyList(list, costBufferRef.current);
     costBufferRef.current = buffer;
     setAllSessions(sessions);
+    // An archive after a snapshot is streamed again, so it ends all but a save.
+    setArchiveSaid((said) => saidAfter(said, read === 'stream' ? Infinity : read));
   };
 
   // Read the shown session's turns again. At most one read per session is in
@@ -1064,7 +1054,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           setAllSessions((list) => list && list.map((row) => addStreamedCost(row, event)));
         }
         if (ARCHIVE_KINDS.includes(event.kind)) setArchiveRev((n) => n + 1);
-        if (event.kind === ARCHIVED) setArchivedOverride((m) => new Map(m).set(event.session, event.archived === true));
+        if (event.kind === ARCHIVED) setArchiveSaid((said) => eventSaid(said, event.session, event.archived === true, listReads.current));
         // A turn's end, while the tab is hidden, counts in the tab title.
         if (event.kind === 'run.ended' && !event.probe) noteAttention();
         if (SUMMARY_KINDS.has(event.kind) || (event.session && !knownSessionsRef.current.has(event.session))) {
@@ -1087,9 +1077,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       (snapshot, cursor) => {
         snapshotGen.current++;
         feed.restarted();
-        takeList({ sessions: snapshot, store: cursor?.store, seq: cursor?.seq }, true);
-        // It says which sessions are archived; a later archive is streamed again.
-        setArchivedOverride(new Map());
+        takeList({ sessions: snapshot, store: cursor?.store, seq: cursor?.seq }, 'stream');
         // The stream starts over: the live turns are read again from it.
         liveTurnsRef.current = {};
         setLiveTurns({});
@@ -1126,8 +1114,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const readSessions = useCallback(
     async (wanted: () => boolean) => {
       const gen = snapshotGen.current;
+      const read = ++listReads.current;
       const list: SessionList = dataSource.getSessionList ? await dataSource.getSessionList() : { sessions: await dataSource.getSessions() };
-      if (wanted() && gen === snapshotGen.current) takeList(list, false);
+      if (wanted() && gen === snapshotGen.current) takeList(list, read);
     },
     [dataSource]
   );
@@ -1790,21 +1779,24 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     : undefined;
 
   // PATCH archived: true|false. The row hides or shows at once
-  // (archivedOverride) and the list is read again. An archive takes the open
+  // (archiveSaid) and the list is read again. An archive takes the open
   // sessions below too; bringing one back brings back that one.
   const archiveSession = dataSource.archiveSession
     ? async (id: string, on: boolean) => {
-        const all = new Set(on ? [id, ...goesWith(saved, id).ids] : [id]);
-        if (on) setHiding((h) => [...h, all]);
+        const click: ArchiveSaid = { key: Symbol(), sessions: on ? [id, ...goesWith(saved, id)] : [id], archived: on };
+        const takeBack = () => setArchiveSaid((said) => said.filter((s) => s.key !== click.key));
+        setArchiveSaid((said) => [...said, click]);
         try {
           const r = await dataSource.archiveSession!(id, on);
           if (r === 'ok') {
-            setArchivedOverride((m) => new Map([...m, ...[...all].map((x) => [x, on] as const)]));
+            const settled = listReads.current;
+            setArchiveSaid((said) => said.map((s) => (s.key === click.key ? { ...s, settled } : s)));
             setListKey((k) => k + 1);
-          }
+          } else takeBack();
           return r;
-        } finally {
-          setHiding((h) => h.filter((x) => x !== all));
+        } catch (err) {
+          takeBack();
+          throw err;
         }
       }
     : undefined;
@@ -1985,9 +1977,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // The session as the screens see it: its latest row and its turns.
   const sessionView: SessionDetail | null = shown
     ? {
-        ...(shownRow ?? shown.session),
+        ...withSaid<SessionSummary>([shownRow ?? shown.session], settledSaid)[0],
         turnsList: turns,
-        archived: (archivedOverride.get(shown.session.id) ?? !!shownRow?.archived) || undefined,
       }
     : null;
 

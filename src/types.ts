@@ -291,6 +291,10 @@ export interface SessionSummary {
   // session the person started. The list shows every session; an asked one
   // links back to the session that asked.
   origin?: TurnOrigin;
+  // The session that opened this one, which an archive follows: archiving that
+  // one archives this one too. Absent when no session opened it. It can differ
+  // from origin, which is the first turn's.
+  opened_by?: string;
   // The state of the session's latest turn, for display only (A2A names,
   // data/turnState.ts; an older service's names are mapped when the row is
   // read). Absent from a service that does not send it.

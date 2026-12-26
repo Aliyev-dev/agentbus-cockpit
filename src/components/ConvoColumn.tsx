@@ -9,7 +9,7 @@ import { clip, formatCost, formatTokens, stateLabel, turnStateClass } from '../u
 import { Cost } from './Cost';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
 import { LiveLine } from './LiveLine';
-import { doingLook, GoesWith, kindOf, nodeTitle, SHELL_HARNESS, toneOf, TreeNode, turnsBelow } from '../data/tree';
+import { doingLook, kindOf, nodeTitle, SHELL_HARNESS, toneOf, TreeNode, turnsBelow } from '../data/tree';
 import { sessionAgent } from '../data/sessionAgent';
 import { MODE_WORD, modeRefused } from '../data/agentMode';
 import { bangLine, commandEnded, turnCommand } from '../data/commands';
@@ -21,8 +21,8 @@ import { ShellEntry } from './ShellEntry';
 import { Button, KindPill } from './Controls';
 import { waitWord } from '../data/waitWord';
 import { stateTone, stateWord, turnAtWork, turnState, TurnState } from '../data/turnState';
-import { AGENTBUS, Notice as AgentBusNotice, noticeAgent, noticeOf, noticeTitle, readNotice } from '../data/notice';
-import { deliveredResult, isReplyCard } from '../data/replies';
+import { AGENTBUS, Notice as AgentBusNotice, noticeAgent, noticeOf, noticeTitle } from '../data/notice';
+import { commandResult, deliveredResult, isCommandResult, isReplyCard } from '../data/replies';
 import { ArchiveRead } from '../data/lifecycle';
 import { ArchivedNote } from './ArchivedNote';
 import { ConfirmDialog } from './Dialog';
@@ -191,7 +191,7 @@ interface ConvoColumnProps {
   archiveRemoves?: () => Promise<boolean>;
   // The open sessions below, which an archive takes too (data/tree.ts), and
   // whether the cockpit's key lists every session. Absent: none, and it does.
-  goesWith?: GoesWith;
+  goesWith?: string[];
   listsEvery?: () => Promise<boolean>;
   // A machine's name, by its con_ id.
   machineName?: (id: string) => string;
@@ -318,10 +318,9 @@ const OpenSessionLink: React.FC<{ session: string; onOpen: (id: string) => void;
 
 // The line above a turn's message when the person did not type it: a
 // delivered result names the agent that did the work, and is a link to the
-// session it ran in, which is off the sessions list; a command's result and a
-// retry say which they are; an asked turn says so, and is a link back to the
-// session that asked.
-const OriginLine: React.FC<{ turn: Turn; notice: AgentBusNotice | null; agents?: SavedAgent[]; onOpenSession?: (id: string) => void }> = ({
+// session it ran in, which is off the sessions list; a retry says it is one;
+// an asked turn says so, and is a link back to the session that asked.
+const OriginLine: React.FC<{ turn: Pick<Turn, 'origin' | 'retry'>; notice: AgentBusNotice | null; agents?: SavedAgent[]; onOpenSession?: (id: string) => void }> = ({
   turn,
   notice,
   agents,
@@ -334,8 +333,6 @@ const OriginLine: React.FC<{ turn: Turn; notice: AgentBusNotice | null; agents?:
       'Asked by another agent'
     ) : !o ? (
       sentWords(notice, 'Retry')
-    ) : notice?.kind === 'command result' || o.agent === SHELL_HARNESS ? (
-      sentWords(notice, 'Command result')
     ) : (
       <>
         {'Result from '}
@@ -373,17 +370,17 @@ const ReplyCard: React.FC<{
   onOpenSession?: (id: string) => void;
 }> = ({ agent, text, files, replyTo, ask, session, cut, onOpenSession }) => {
   const r = deliveredResult(text);
-  // The result names the asked turn's state ("finished", "failed (refused)"):
-  // its first word reads in A2A's names, whichever the service wrote.
-  const first = r.state?.split(/[\s(]/)[0] ?? '';
-  const asked = turnState(first);
-  const word = asked && r.state ? stateWord(asked) + r.state.slice(first.length) : r.state;
-  const tone = asked ? stateTone(asked) : '';
   return (
-    <div className="tcard reply-card" data-reply-to={replyTo} data-session-from={session}>
-      <div className="reply-h">
-        <span className="k">Reply</span>
-        <span className="t">
+    <ResultCard
+      kind="Reply"
+      state={r.state}
+      error={r.error}
+      cut={cut}
+      replyTo={replyTo}
+      session={session}
+      onOpenSession={onOpenSession}
+      title={
+        <>
           from <b>{agent}</b>
           {(ask ?? replyTo) && (
             <>
@@ -391,14 +388,9 @@ const ReplyCard: React.FC<{
               answers <span className="reply-ask">{ask ?? replyTo}</span>
             </>
           )}
-        </span>
-        {word && (
-          <span className={`d ${tone}`} data-state={asked}>
-            {word}
-          </span>
-        )}
-      </div>
-      {r.error && <div className="why">{r.error}</div>}
+        </>
+      }
+    >
       {/* Its own class, not m-agent: the scroll to a turn's reply looks for
           m-agent, and the delivered result is the turn's message. */}
       {r.reply && (
@@ -406,6 +398,61 @@ const ReplyCard: React.FC<{
           <Markdown text={r.reply} files={files} />
         </div>
       )}
+    </ResultCard>
+  );
+};
+
+// How a command handed to AgentBus ended: the same card, with its line, its
+// exit code, how long it ran and its output. Text that names none of these
+// shows as it is.
+const CommandCard: React.FC<{ text: string; session?: string; cut?: boolean; onOpenSession?: (id: string) => void }> = ({ text, session, cut, onOpenSession }) => {
+  const r = commandResult(text);
+  const facts = [
+    // "exit" says only that the exit code tells why.
+    r.why && r.why !== 'exit' && r.why.replaceAll('_', ' '),
+    r.exit && `exit ${r.exit}`,
+    r.ran && `ran ${r.ran}`,
+  ].filter(Boolean);
+  const output = Object.values(r).some((v) => v !== undefined) ? r.output : text;
+  return (
+    <ResultCard kind="Command" state={r.state} error={r.error} cut={cut} session={session} onOpenSession={onOpenSession} title={r.line ? <code>{r.line}</code> : 'result'}>
+      {facts.length > 0 && <div className="reply-more">{facts.join(' · ')}</div>}
+      {output && <pre className="tscript sh-out">{output}</pre>}
+      {r.note && <div className="reply-more">{r.note}</div>}
+    </ResultCard>
+  );
+};
+
+// The card both are set in: what it is, its state, its error, then the rest.
+const ResultCard: React.FC<{
+  kind: 'Reply' | 'Command';
+  title: React.ReactNode;
+  state?: string;
+  error?: string;
+  cut?: boolean;
+  replyTo?: string;
+  session?: string;
+  onOpenSession?: (id: string) => void;
+  children: React.ReactNode;
+}> = ({ kind, title, state, error, cut, replyTo, session, onOpenSession, children }) => {
+  // The result names the state ("finished", "failed (refused)"): its first
+  // word reads in A2A's names, whichever the service wrote.
+  const first = state?.split(/[\s(]/)[0] ?? '';
+  const asked = turnState(first);
+  const word = asked && state ? stateWord(asked) + state.slice(first.length) : state;
+  return (
+    <div className={`tcard reply-card${kind === 'Command' ? ' command' : ''}`} data-reply-to={replyTo} data-session-from={session}>
+      <div className="reply-h">
+        <span className="k">{kind}</span>
+        <span className="t">{title}</span>
+        {word && (
+          <span className={`d ${asked ? stateTone(asked) : ''}`} data-state={asked}>
+            {word}
+          </span>
+        )}
+      </div>
+      {error && <div className="why">{error}</div>}
+      {children}
       {/* Only a preview of the result is loaded yet: say so, as a cut
           prompt does, until the whole one arrives. */}
       {cut && <div className="reply-more">…</div>}
@@ -498,8 +545,8 @@ export interface Pending {
   promptLoading?: boolean;
   // Queued by AgentBus or another agent: shown in the queue, not editable.
   byOthers?: boolean;
-  // Queued by AgentBus itself: its text is a notice (data/notice.ts).
-  byAgentBus?: boolean;
+  // What the record says it answers, when AgentBus queued it.
+  origin?: TurnOrigin;
   // A Cancel or Edit of it while queued is on its way.
   cancelling?: 'cancel' | 'edit';
   // Why a Cancel or Edit did not take, in plain words or the API's.
@@ -563,8 +610,8 @@ export interface QueuedRow {
   // Asked by AgentBus (a delivered result) or another agent, not the person:
   // it shows in the queue, and the person may not edit or cancel it.
   byOthers?: boolean;
-  // Asked by AgentBus itself: a result, or a retry.
-  byAgentBus?: boolean;
+  // Who the record says sent it: a result is AgentBus's own, as a retry is.
+  origin?: TurnOrigin;
 }
 
 // An update of a session's pending messages.
@@ -766,7 +813,9 @@ const TurnBlock = React.memo(function TurnBlock({
             </>
           )}
         </div>
-        {isReplyCard(turn) ? (
+        {isCommandResult(turn, notice) ? (
+          <CommandCard text={notice?.body ?? turn.prompt} session={turn.origin!.session} cut={turn.promptTruncated} onOpenSession={onOpenSession} />
+        ) : isReplyCard(turn) ? (
           <ReplyCard
             agent={resultAgent(turn.origin!.agent, notice, agents)}
             text={notice?.body ?? turn.prompt}
@@ -802,6 +851,8 @@ const TurnBlock = React.memo(function TurnBlock({
           <div key={n.message ?? `note-${i}`} className="m-steer" data-message={n.message} data-kind={n.notice?.kind ?? (n.message ? undefined : 'note')}>
             {n.notice?.kind === 'result' ? (
               <ReplyCard agent={noticeAgent(n.notice) ?? AGENTBUS} text={n.text} files={files} />
+            ) : n.notice?.kind === 'command result' ? (
+              <CommandCard text={n.text} />
             ) : n.notice || !n.message ? (
               <>
                 <div className="m-origin">{sentWords(n.notice ?? null)}</div>
@@ -1286,7 +1337,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       agent: q.agent,
       fromRecord: true,
       byOthers: q.byOthers,
-      byAgentBus: q.byAgentBus,
+      origin: q.origin,
       cancelling: recordUi[q.id]?.cancelling,
       cancelError: recordUi[q.id]?.cancelError,
     });
@@ -1682,17 +1733,25 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // One message not yet a turn. A refused one carries the service's words,
   // Edit (back to the box) and Dismiss.
   const pendingRow = (p: Pending) => {
-    const notice = p.byAgentBus ? readNotice(p.prompt) : null;
+    // The record says AgentBus sent it, before its text is read.
+    const byAgentBus = p.origin?.kind === 'result' || !!p.retry;
+    const notice = noticeOf(p);
     return (
     <div
       key={p.key}
       className={`tb pending${p.state === 'submitted' ? ' queued' : ''}${p.state === 'failed' ? ' failed' : ''}${p.state === 'delivered' ? ' delivered' : ''}`}
       data-key={p.key}
     >
-      {notice && <div className="m-origin">{sentWords(notice)}</div>}
-      <div className={`m-user${notice ? ' from-agent' : ''}`}>
-        <div dir="auto" className="bubble prog">{(notice ? notice.body : p.prompt) || (p.fromRecord ? '…' : '')}</div>
-      </div>
+      {isCommandResult(p, notice) ? (
+        <CommandCard text={notice?.body ?? p.prompt} />
+      ) : (
+        <>
+          {byAgentBus && <OriginLine turn={p} notice={notice} agents={agents} />}
+          <div className={`m-user${byAgentBus ? ' from-agent' : ''}`}>
+            <div dir="auto" className="bubble prog">{(notice ? notice.body : p.prompt) || (p.fromRecord ? '…' : '')}</div>
+          </div>
+        </>
+      )}
       {p.state === 'delivered' && p.deliveredTo ? (
         <DeliveredFoot into={p.deliveredTo} turns={session.turnsList} onOpen={openTurn} />
       ) : p.state === 'failed' ? (
@@ -1772,7 +1831,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // calls and how it continued are in the panel, so opening a turn never
   // makes the chat move. An error line is the exception: it stays on its turn.
 
-  const below = askArchive ? goesWithLine(goesWith?.ids.length ?? 0, askArchive.every && goesWith?.whole !== false) : undefined;
+  const below = askArchive ? goesWithLine(goesWith?.length ?? 0, askArchive.every) : undefined;
   return (
     <main id="convo" data-session={session.id}>
       {askArchive && onArchiveSession && (

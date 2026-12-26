@@ -33,6 +33,17 @@ describe('narrow.css', () => {
     expect(narrow).toMatch(/min-height:\s*40px/);
   });
 
+  it('a phone: the name that renames is a 40px target, and the hidden icon in the header takes no room', () => {
+    const narrow = block('@media (max-width: 900px)');
+    expect(narrow).toMatch(/button\.s-tt-edit\s*\{\s*position:\s*relative;[^}]*min-width:\s*40px;[^}]*min-height:\s*40px/);
+    expect(narrow).not.toMatch(/\.s-tt-edit[^{}]*\{[^}]*min-height:\s*1\.25rem/);
+    // The margin takes back the header's gap.
+    expect(narrow).toMatch(/#c-head, #p-head\s*\{[^}]*gap:\s*0\.5rem/);
+    expect(narrow).toMatch(/\.c-rename:not\(:focus-visible\)\s*\{\s*width:\s*0;\s*margin-left:\s*-0\.5rem/);
+    expect(narrow).not.toMatch(/\.c-rename\s*\{[^}]*min-width/);
+    expect(narrow).toMatch(/\.c-crumb ~ \.colhead-title\s*\{\s*min-width:\s*2rem/);
+  });
+
   it('no rule above 1200px', () => {
     expect(css).not.toMatch(/min-width:\s*(1[2-9]\d\d|[2-9]\d\d\d)px/);
   });

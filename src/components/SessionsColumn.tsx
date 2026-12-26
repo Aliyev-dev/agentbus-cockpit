@@ -210,15 +210,12 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
               data-session={s.id}
               on={isSelected}
               onSelect={pick ? () => onSelectSession(s.id) : undefined}
+              onName={isSelected && !isEditing && onRename ? { label: `Rename ${s.title}`, run: () => setEditing(s.id) } : undefined}
               name={
                 isEditing ? (
                   <TitleEdit title={s.title} onSave={(t) => onRename!(s.id, t)} onDone={() => setEditing(null)} />
-                ) : isSelected && onRename ? (
-                  <button type="button" className="s-tt s-tt-edit" title={`${s.title} · Edit`} onClick={() => setEditing(s.id)}>
-                    {s.title}
-                  </button>
                 ) : (
-                  <span className="s-tt" title={s.title}>
+                  <span className="s-tt" title={isSelected && onRename ? `${s.title} · Rename` : s.title}>
                     {s.title}
                   </span>
                 )

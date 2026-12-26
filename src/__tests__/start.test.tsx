@@ -2553,6 +2553,26 @@ describe('The sessions list and rename', () => {
     r.unmount();
   });
 
+  it('picking a row keeps the focus on its name, which then says it renames', async () => {
+    const svc = fakeService({ sessions: [row('s1', { title: 'one' }), row('s2', { title: 'two' })], events: { s1: oneTurn('s1', 'one'), s2: oneTurn('s2', 'two') } });
+    const r = await mount(svc);
+    const name = () => r.container.querySelector('#sessions .sess[data-session="s2"] button') as HTMLButtonElement;
+    expect(name().getAttribute('aria-label')).toBeNull();
+    // A click and Enter both reach the button as a click, with the focus on it.
+    name().focus();
+    const before = name();
+    await click(before);
+    await settle();
+    expect(shownSession(r.container)).toBe('s2');
+    expect(document.activeElement).toBe(before);
+    expect(name()).toBe(before);
+    expect(name().getAttribute('aria-label')).toBe('Rename two');
+    expect(r.container.querySelector('#sessions .title-edit')).toBeNull();
+    await click(name());
+    expect(r.container.querySelector('#sessions .title-edit input')).not.toBeNull();
+    r.unmount();
+  });
+
   it.each([
     { pencil: '#sessions .s-tt-edit', isComposing: true, keyCode: 0 },
     { pencil: '#c-head .c-rename', isComposing: true, keyCode: 0 },

@@ -11,6 +11,38 @@ export const ARCHIVED = 'session.archived';
 export const REMOVED = 'files.removed';
 export const ARCHIVE_KINDS: readonly string[] = [ARCHIVED, REMOVED];
 
+// Whether a session is archived, as a click or a session.archived event said
+// before the list does. The one rule: the last thing said holds until a list
+// read begun after it was settled arrives. An event is settled at once, and
+// ends what a click said of its session; a click is settled when its save
+// answers, and is taken back when the save is refused.
+export interface ArchiveSaid {
+  key: symbol;
+  sessions: readonly string[];
+  archived: boolean;
+  // How many list reads had begun when it was settled. Absent: being saved.
+  settled?: number;
+}
+
+export function eventSaid(said: readonly ArchiveSaid[], session: string, archived: boolean, reads: number): ArchiveSaid[] {
+  const rest = said.map((s) => (s.sessions.includes(session) ? { ...s, sessions: s.sessions.filter((x) => x !== session) } : s));
+  return [...rest, { key: Symbol(), sessions: [session], archived, settled: reads }];
+}
+
+// What still holds once the list of the read numbered read arrived.
+export function saidAfter(said: readonly ArchiveSaid[], read: number): readonly ArchiveSaid[] {
+  const left = said.filter((s) => s.settled === undefined || s.settled >= read);
+  return left.length === said.length ? said : left;
+}
+
+export function withSaid<T extends { id: string; archived?: boolean }>(rows: T[], said: readonly ArchiveSaid[]): T[] {
+  if (said.length === 0) return rows;
+  return rows.map((row) => {
+    const last = said.filter((s) => s.sessions.includes(row.id)).at(-1);
+    return last && last.archived !== !!row.archived ? { ...row, archived: last.archived || undefined } : row;
+  });
+}
+
 // Whether an archive removes files: the description lists files.removed among
 // the kinds of event the service writes.
 export function archiveRemoves(openapi: unknown): boolean {
