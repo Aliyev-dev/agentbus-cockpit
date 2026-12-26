@@ -12,8 +12,8 @@ page, side by side.
 Write them down, walk them, and count steps and surprises. The person
 sees a mockup before any code. The reviewer walks the same tasks on the
 built form and counts again. What a choice reveals appears right below
-it, never above. Helper text is behind an info icon, not under each
-field.
+it, never above. Helper text shows on hover over the field's own
+label: no icon, and no line under each field.
 
 References are in `~/Sites/agentbus-framework/_references` (`ref/`
 below); the new ones are in `ref/frontend/`.
