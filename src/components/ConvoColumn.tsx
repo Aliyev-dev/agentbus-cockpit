@@ -4,6 +4,7 @@ import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '
 import { harnessName, neverStarted, turnNotes } from '../data/turns';
 import { CockpitEvent, Level, placeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, SessionPlace, ShellRun, Started, Turn, TurnOrigin } from '../types';
 import { useNow } from '../utils/useNow';
+import { composing } from '../utils/composing';
 import { Markdown } from './Markdown';
 import { clip, formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/format';
 import { Cost } from './Cost';
@@ -2158,8 +2159,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              // Safari can deliver the IME's confirming Enter after composition ends.
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
+              if (e.key === 'Enter' && !e.shiftKey && !composing(e.nativeEvent)) {
                 e.preventDefault();
                 e.currentTarget.form?.requestSubmit();
               }

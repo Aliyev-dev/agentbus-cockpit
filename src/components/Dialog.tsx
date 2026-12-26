@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
+import { composing } from '../utils/composing';
 import { CANCEL } from '../words';
 import { Button } from './Controls';
 import { Notice } from './Notice';
@@ -60,7 +61,7 @@ export const Dialog: React.FC<DialogProps> = ({ title, label, onClose, busy = fa
     // its menu first and marks the key) and before the cockpit's handler on
     // window, which leaves a marked key alone.
     const onKey = (e: KeyboardEvent) => {
-      if (stack[stack.length - 1] !== id) return;
+      if (stack[stack.length - 1] !== id || composing(e)) return;
       if (e.key === 'Escape') {
         if (e.defaultPrevented) return;
         e.preventDefault();

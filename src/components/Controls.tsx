@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { composing } from '../utils/composing';
 import { createPortal } from 'react-dom';
 import { DownIcon, FoldCloseIcon, FoldOpenIcon, PlusIcon } from './Icons';
 
@@ -464,9 +465,7 @@ export const Combo: React.FC<{
           setActiveValue(null);
         }}
         onKeyDown={(e) => {
-          // Keys while an input method composes are its own (Safari reports the
-          // Enter that ends it as keyCode 229).
-          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+          if (composing(e.nativeEvent)) return;
           if (e.key === 'Escape' && shown) {
             e.preventDefault();
             e.stopPropagation();

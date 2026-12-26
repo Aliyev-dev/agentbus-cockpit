@@ -2,11 +2,36 @@
 import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
-import { ConfirmDialog, DialogBody } from '../components/Dialog';
+import { Combo } from '../components/Controls';
+import { ConfirmDialog, Dialog, DialogBody } from '../components/Dialog';
 import { NewSessionDialog } from '../components/NewSessionDialog';
 import { FolderInfo, foldersToOffer } from '../data/folders';
 import { Harness, SavedAgent } from '../types';
 import { click, flush, openMore, render } from './helpers';
+
+it('an input method keeps its Escape: the form around the field stays open', async () => {
+  const onClose = vi.fn();
+  const r = await render(
+    <Dialog title="New" onClose={onClose}>
+      <Combo name="m" label="Folder" value="" onChange={() => {}} suggestions={[]} />
+    </Dialog>
+  );
+  try {
+    const input = r.container.querySelector('input[name="m"]')!;
+    const escape = async (init: KeyboardEventInit) => {
+      const e = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init });
+      await act(async () => void input.dispatchEvent(e));
+      return e.defaultPrevented;
+    };
+    expect(await escape({ isComposing: true })).toBe(false);
+    expect(await escape({ keyCode: 229 })).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(await escape({})).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    r.unmount();
+  }
+});
 
 it('keeps Tab inside a confirmation while both actions are disabled', async () => {
   let finish!: () => void;
