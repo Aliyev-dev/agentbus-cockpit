@@ -69,8 +69,8 @@ export function sessionFolderRef(s: { folder_ref?: string; turnsList?: { folderR
   return undefined;
 }
 
-// How many recent folders the New session dialog offers.
-export const RECENT_KEEP = 10;
+// How many folders New session's picker shows at most.
+export const RECENT_KEEP = 5;
 
 // The folders to offer, from a machine's: the one used last first, one never
 // used last, a missing one never.

@@ -298,3 +298,10 @@ export const MachinesView: React.FC<MachinesProps & { onBack?: () => void }> = (
 // What a pane says of its row (InfoPanel.tsx Facts): each value by its name.
 export const factsOf = (pane: Element) =>
   new Map([...pane.querySelectorAll('.kvs > span:nth-child(odd)')].map((n) => [n.textContent!, n.nextElementSibling!] as const));
+
+// New session's folder field: its box, a click that opens its dropdown, and the
+// folders the dropdown shows.
+export const folderInput = (dialog: ParentNode, name = 'folder') => dialog.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+export const openFolders = (dialog: ParentNode, name = 'folder') => click(folderInput(dialog, name));
+export const folderRows = () => [...document.querySelectorAll<HTMLButtonElement>('.ctl-menu [role="option"]')];
+export const folderNames = () => folderRows().map((o) => o.querySelector('.mi-l')!.textContent);

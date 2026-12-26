@@ -11,7 +11,7 @@ import { FOLDER_CHECK_POLL_MS, LiveDataSource } from '../data/LiveDataSource';
 import { resetClock } from '../data/liveStatus';
 import { buildTurns } from '../data/turns';
 import { CockpitEvent } from '../types';
-import { choose as chooseOpt, click, continuedLine, ev, flush, openMore, optionsOf, panelOpen, render, rowSession, selectIn, shownSession, untilAdvanced } from './helpers';
+import { folderInput, folderNames, folderRows, openFolders, choose as chooseOpt, click, continuedLine, ev, flush, openMore, optionsOf, panelOpen, render, rowSession, selectIn, shownSession, untilAdvanced } from './helpers';
 
 const BASE = 'http://cockpit.test';
 
@@ -33,6 +33,13 @@ function row(id: string, fields: Record<string, unknown> = {}) {
     usage: { input_tokens: 1, output_tokens: 1 },
     ...fields,
   };
+}
+
+// Presses a key in a field. True: the field took it, so the form does not.
+async function key(el: HTMLElement, name: string): Promise<boolean> {
+  const e = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true });
+  await act(async () => void el.dispatchEvent(e));
+  return e.defaultPrevented;
 }
 
 // Renames a session from its row: its name does it, once the row is picked.
@@ -520,22 +527,21 @@ describe('New session', () => {
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
-    const lead = () => Array.from(dialog.querySelectorAll('.nd-recent button')) as HTMLButtonElement[];
+    await openFolders(dialog);
     // The listed folders, and none from a session's own path.
-    expect(lead().map((b) => b.textContent)).toEqual(['app', 'site']);
+    expect(folderNames()).toEqual(['app', 'site']);
     // Nothing is picked until the person picks. Start with no folder says
     // which field is missing, and starts nothing.
-    expect(dialog.querySelector('.nd-recent button.on')).toBeNull();
+    expect(document.querySelector('.ctl-menu [aria-selected="true"]')).toBeNull();
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('');
     expect(dialog.textContent).not.toContain('Pick a folder to start.');
     await click(dialog.querySelector('button[type="submit"]') as HTMLButtonElement);
     expect(dialog.querySelector('.nd-missing')?.textContent).toBe('Pick a folder to start.');
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).getAttribute('aria-invalid')).toBe('true');
     await setValue(dialog.querySelector('input[name="folder"]'), 'site');
-    expect(lead().map((b) => b.textContent)).toEqual(['site']);
-    await click(lead()[0]);
-    await act(async () => {});
-    expect(lead().map((b) => b.textContent)).toEqual(['app', 'site']);
+    expect(folderNames()).toEqual(['site']);
+    await click(folderRows()[0]);
+    expect(folderNames()).toEqual([]);
     expect((dialog.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(false);
     await startWith(r, dialog, 'read the README');
     // A listed folder goes by its reference and machine, on the workspace.
@@ -553,7 +559,6 @@ describe('New session', () => {
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
-    expect(dialog.querySelector('.nd-recent button.on')).toBeNull();
     await startWith(r, dialog, 'x');
     expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', mode: 'copy' });
     expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt: 'x', idempotency_key: expect.any(String) });
@@ -686,7 +691,8 @@ describe('Where it runs follows the agent', () => {
     // One listed folder: the new route, no workspace.
     const one = fakeService({ sessions: [row('s1', { folder: undefined })], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders, openapi: OWN });
     const a = await open(one);
-    await click(a.dialog.querySelectorAll('.nd-recent button')[0] as HTMLButtonElement);
+    await openFolders(a.dialog);
+    await click(folderRows()[0]);
     await startWith(a.r, a.dialog, 'go');
     expect(one.reqs.some((q) => q.method === 'POST' && q.path === '/api/v0/workspaces')).toBe(false);
     expect(sessionBody(one)).toEqual({ agent: 'claude', folder_ref: 'fld_00000000000000a1', machine: 'con_1', idempotency_key: expect.any(String) });
@@ -697,10 +703,11 @@ describe('Where it runs follows the agent', () => {
     // the agent's mode, and the session names it.
     const two = fakeService({ sessions: [row('s1', { folder: undefined })], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders, openapi: OWN });
     const b = await open(two);
-    const picks = () => Array.from(b.dialog.querySelectorAll('.nd-recent button')) as HTMLButtonElement[];
-    await click(picks()[0]);
+    await openFolders(b.dialog);
+    await click(folderRows()[0]);
     await click(b.dialog.querySelector('button.nd-add-folder') as HTMLButtonElement);
-    await click(picks()[1]);
+    await openFolders(b.dialog, 'folder-2');
+    await click(folderRows()[1]);
     await startWith(b.r, b.dialog, 'go');
     expect(workspaceBody(two)).toEqual({
       folders: [{ folder_ref: 'fld_00000000000000a1' }, { folder_ref: 'fld_00000000000000b2' }],
@@ -1347,13 +1354,14 @@ describe('New session: name, no first message, folders', () => {
     r.unmount();
   });
 
-  it('shows the 10 folders used last, and reads no workspaces for them', async () => {
+  it('shows the five folders used last, and reads no workspaces for them', async () => {
     // 12 folders; folder n was used n minutes past 9. Listed oldest first, so
     // the order shown is by use, not the list's.
     const folders = Array.from({ length: 12 }, (_, i) => ({ ref: `fld_00000000000000${String(i + 1).padStart(2, '0')}`, name: `p${i + 1}`, used: `2026-11-05T09:${String(i + 1).padStart(2, '0')}:00Z` }));
     const svc = fakeService({ sessions: [row('s1', { folder: '/Users/ana/old' })], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders, workspaceList: [] });
     const { r, dialog } = await openDialog(svc);
-    expect(Array.from(dialog.querySelectorAll('.nd-recent button')).map((b) => b.textContent)).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3].map((n) => `p${n}`));
+    await openFolders(dialog);
+    expect(folderNames()).toEqual([12, 11, 10, 9, 8].map((n) => `p${n}`));
     expect(svc.reqs.filter((q) => q.method === 'GET' && q.path === '/api/v0/workspaces')).toEqual([]);
     r.unmount();
   });
@@ -1383,7 +1391,7 @@ describe('New session: name, no first message, folders', () => {
     expect(dialog.querySelector('.form-error')?.textContent).toBe('That folder does not exist.');
     await submitForm(dialog);
     await settle();
-    expect(dialog.querySelector('.form-error')?.textContent).toBe('This service cannot use that folder. Pick one of the folders listed under the field.');
+    expect(dialog.querySelector('.form-error')?.textContent).toBe('This service cannot use that folder. Pick one the field lists.');
     for (const words of [
       'That folder does not exist.',
       // The path is there, but it is a file.
@@ -1398,9 +1406,10 @@ describe('New session: name, no first message, folders', () => {
       await settle();
       expect(dialog.querySelector('.form-error')?.textContent).toBe(words);
     }
-    // One field: a typed path, with the listed folders under it.
+    // One field: a typed path, and the listed folders on a click.
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('/config/Sites/');
-    expect(Array.from(dialog.querySelectorAll('.nd-recent button')).map((b) => b.textContent)).toEqual(['app']);
+    await openFolders(dialog);
+    expect(folderNames()).toEqual(['app']);
     expect(dialog.textContent).not.toContain('-folder');
     r.unmount();
   });
@@ -1416,7 +1425,7 @@ describe('New session: name, no first message, folders', () => {
     await setValue(dialog.querySelector('input[name="folder"]'), 'agentbus-playground');
     await submitForm(dialog);
     await settle();
-    expect(dialog.querySelector('.form-error')?.textContent).toBe('That is not a full path. Type one that starts with / or ~/.');
+    expect(dialog.querySelector('.form-error')?.textContent).toBe('No folder has that name. Pick one, or type a path that starts with / or ~/.');
     expect(Array.from(dialog.querySelectorAll('.form-error code')).map((c) => c.textContent)).toEqual(['/', '~/']);
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('agentbus-playground');
     expect(sessionBody(svc)).toBeUndefined();
@@ -2718,7 +2727,6 @@ describe('New session: the machine, then a folder on it', () => {
     await settle();
     return { r, dialog: r.container.querySelector('.new-dialog')! };
   }
-  const picks = (dialog: Element) => Array.from(dialog.querySelectorAll('.nd-recent button')).map((b) => b.textContent);
   const choose = (dialog: Element, v: string) => chooseOpt(dialog, 'machine', v);
 
   it('lists the machines, offline ones disabled, and shows only the picked machine\'s folders', async () => {
@@ -2731,14 +2739,19 @@ describe('New session: the machine, then a folder on it', () => {
       ['con_b', 'box', true],
     ]);
     expect(selectIn(dialog, 'machine')!.value).toBe('con_a');
-    expect(picks(dialog)).toEqual(['app']);
+    await openFolders(dialog);
+    expect(folderNames()).toEqual(['app']);
     // A folder picked on one machine is dropped when the machine changes.
-    await click(dialog.querySelector('.nd-recent button'));
-    expect(dialog.querySelector('.nd-recent button.on')?.textContent).toBe('app');
+    await click(folderRows()[0]);
+    expect(folderInput(dialog).value).toBe('app');
+    await openFolders(dialog);
+    expect(folderRows()[0].getAttribute('aria-selected')).toBe('true');
+    await key(folderInput(dialog), 'Escape');
     await choose(dialog, 'con_c');
-    expect(picks(dialog)).toEqual(['infra']);
-    expect(dialog.querySelector('.nd-recent button.on')).toBeNull();
-    expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('');
+    expect(folderInput(dialog).value).toBe('');
+    await openFolders(dialog);
+    expect(folderNames()).toEqual(['infra']);
+    expect(folderRows()[0].getAttribute('aria-selected')).toBe('false');
     r.unmount();
   });
 
@@ -2756,15 +2769,20 @@ describe('New session: the machine, then a folder on it', () => {
         return real.call(this);
       });
       const { r, dialog } = await openDialog(svc);
-      expect(picks(dialog)).toEqual([]);
-      expect(dialog.querySelector('.nd-folders .loading')).not.toBeNull();
-      // A path can be typed meanwhile.
-      expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).disabled).toBe(false);
+      // Nothing until the field is used; then the dropdown says it.
+      expect(document.querySelector('.new-dialog .nd-folders .loading, .ctl-menu')).toBeNull();
+      await openFolders(dialog);
+      expect(folderNames()).toEqual([]);
+      expect(document.querySelector('.ctl-menu .loading')).not.toBeNull();
+      // A name or a path can be typed meanwhile, and stays.
+      await setValue(folderInput(dialog), 'ap');
+      expect(document.querySelector('.ctl-menu .loading')).not.toBeNull();
       open();
       await settle();
-      expect(dialog.querySelector('.nd-folders .loading')).toBeNull();
+      expect(folderInput(dialog).value).toBe('ap');
+      expect(document.querySelector('.ctl-menu .loading')).toBeNull();
       // Without the machines, or without the folders, none is offered.
-      expect(picks(dialog)).toEqual(answers ? ['app'] : []);
+      expect(folderNames()).toEqual(answers ? ['app'] : []);
       expect(svc.reqs.filter((q) => q.method === 'GET' && q.path === '/api/v0/workspaces')).toEqual([]);
       r.unmount();
       spy.mockRestore();
@@ -2783,9 +2801,8 @@ describe('New session: the machine, then a folder on it', () => {
     const { r, dialog } = await openDialog(svc);
     expect(dialog.querySelector('.nd-machines')?.textContent).toBe('The machines could not be read, so no folder is listed. the store is busy. Try again');
     expect((dialog.querySelector('.nd-browse') as HTMLButtonElement).disabled).toBe(true);
-    expect(picks(dialog)).toEqual([]);
-    expect(dialog.querySelector('.nd-folders .loading')).toBeNull();
-    expect(dialog.textContent).not.toContain('A folder on');
+    await openFolders(dialog);
+    expect(document.querySelector('.ctl-menu')).toBeNull();
     await setValue(dialog.querySelector('input[name="folder"]'), '/work/new');
     expect((dialog.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(false);
     answers = true;
@@ -2793,22 +2810,23 @@ describe('New session: the machine, then a folder on it', () => {
     await settle();
     expect(dialog.querySelector('.nd-machines')).toBeNull();
     expect((dialog.querySelector('.nd-browse') as HTMLButtonElement).disabled).toBe(false);
-    expect(picks(dialog)).toEqual(['app']);
-    expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('/work/new');
+    expect(folderInput(dialog).value).toBe('/work/new');
+    await setValue(folderInput(dialog), '');
+    expect(folderNames()).toEqual(['app']);
     r.unmount();
     spy.mockRestore();
   });
 
   // What a person would see in each drawing of the folders, from now on.
-  const drawings = (dialog: Element) => {
+  const drawings = () => {
     const seen: string[] = [];
     const look = () => {
-      const now = dialog.querySelector('.nd-folders .loading') ? 'Loading' : picks(dialog).join() || 'empty';
+      const now = document.querySelector('.ctl-menu .loading') ? 'Loading' : folderNames().join() || 'empty';
       if (seen.at(-1) !== now) seen.push(now);
     };
     look();
     const o = new MutationObserver(look);
-    o.observe(dialog, { childList: true, subtree: true, characterData: true });
+    o.observe(document.body, { childList: true, subtree: true, characterData: true });
     return seen;
   };
 
@@ -2822,7 +2840,8 @@ describe('New session: the machine, then a folder on it', () => {
       return real.call(this);
     });
     const { r, dialog } = await openDialog(svc);
-    const seen = drawings(dialog);
+    await openFolders(dialog);
+    const seen = drawings();
     open();
     await settle();
     expect(seen).toEqual(['Loading', 'app']);
@@ -2842,7 +2861,8 @@ describe('New session: the machine, then a folder on it', () => {
       return real.call(this);
     });
     await click(r.container.querySelector('#sessions button.new-session'));
-    const seen = drawings(r.container.querySelector('.new-dialog')!);
+    await openFolders(r.container.querySelector('.new-dialog')!);
+    const seen = drawings();
     await settle();
     open();
     await settle();
@@ -2856,11 +2876,12 @@ describe('New session: the machine, then a folder on it', () => {
     const folders: typeof FOLDERS = [];
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders, runners: machines });
     const { r, dialog } = await openDialog(svc);
-    const seen = drawings(dialog);
+    await openFolders(dialog);
+    const seen = drawings();
     machines[0] = machine('mac', 'con_a', true);
     folders.push(FOLDERS[0]);
     await svc.send({ id: 'evt_on', kind: 'runner.reported', time: '2026-11-12T08:01:00Z', session: '', runner: 'con_a' } as CockpitEvent);
-    await untilAdvanced(() => picks(dialog).length > 0, 'the folders read again', SETTLE_MS);
+    await untilAdvanced(() => folderNames().length > 0, 'the folders read again', SETTLE_MS);
     expect(seen).toEqual(['empty', 'Loading', 'app']);
     r.unmount();
   });
@@ -2951,15 +2972,18 @@ describe('Several folders', () => {
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
-    const picks = () => Array.from(dialog.querySelectorAll('.nd-recent button')) as HTMLButtonElement[];
-    await click(picks()[0]);
+    await openFolders(dialog);
+    await click(folderRows()[0]);
     await click(dialog.querySelector('button.nd-add-folder') as HTMLButtonElement);
     expect(dialog.querySelector('input[name="folder-2"]')).not.toBeNull();
     // An empty second row stops Start and says so.
     await click(dialog.querySelector('button[type="submit"]') as HTMLButtonElement);
     expect(dialog.querySelector('.nd-missing')?.textContent).toBe('Pick a folder for each row, or remove it.');
-    // The new row has focus and the picks: a pick fills it.
-    await click(picks()[1]);
+    // The new row has the focus, closed, and the same picker.
+    expect(document.activeElement).toBe(folderInput(dialog, 'folder-2'));
+    expect(document.querySelector('.ctl-menu')).toBeNull();
+    await openFolders(dialog, 'folder-2');
+    await click(folderRows()[1]);
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('framework');
     expect((dialog.querySelector('input[name="folder-2"]') as HTMLInputElement).value).toBe('cockpit');
     await startWith(r, dialog, 'go');
@@ -2997,18 +3021,22 @@ describe('Several folders', () => {
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
-    const picks = () => Array.from(dialog.querySelectorAll('.nd-recent button')) as HTMLButtonElement[];
     const posts = () => svc.reqs.filter((q) => q.method === 'POST' && q.path === '/api/v0/workspaces').length;
-    await click(picks()[0]);
+    await openFolders(dialog);
+    // The service names no machine: its folders' machines are told apart by id.
+    expect(folderRows().map((o) => o.querySelector('.tag')?.textContent)).toEqual(['con_1', 'con_2']);
+    await click(folderRows()[0]);
     await click(dialog.querySelector('button.nd-add-folder') as HTMLButtonElement);
-    await click(picks()[0]);
+    await openFolders(dialog, 'folder-2');
+    await click(folderRows()[0]);
     // Refused in place, before Start: the second row says so and is marked.
     expect(dialog.querySelector('.nd-dup')?.textContent).toBe('This folder is already in the list.');
     expect((dialog.querySelector('input[name="folder-2"]') as HTMLInputElement).getAttribute('aria-invalid')).toBe('true');
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).getAttribute('aria-invalid')).toBeNull();
     await click(dialog.querySelector('button[type="submit"]') as HTMLButtonElement);
     expect(posts()).toBe(0);
-    await click(picks()[1]);
+    await openFolders(dialog, 'folder-2');
+    await click(folderRows()[1]);
     expect(dialog.querySelector('.nd-dup')).toBeNull();
     await click(dialog.querySelector('button[type="submit"]') as HTMLButtonElement);
     expect(dialog.querySelector('.nd-missing')?.textContent).toBe('All folders of a session are on one machine.');
@@ -3028,8 +3056,8 @@ describe('Several folders', () => {
     await click(dialog.querySelector('button.nd-add-folder') as HTMLButtonElement);
     await setValue(dialog.querySelector('input[name="folder-2"]'), '/work/./project/');
     expect(dialog.querySelector('.nd-dup')?.textContent).toBe('This folder is already in the list.');
-    await act(async () => (dialog.querySelector('input[name="folder-2"]') as HTMLInputElement).focus());
-    await click(dialog.querySelector('.nd-recent button') as HTMLButtonElement);
+    await setValue(folderInput(dialog, 'folder-2'), 'oth');
+    await click(folderRows()[0]);
     await startWith(r, dialog, 'go');
     expect(workspaceBody(svc)).toEqual({
       folders: [{ folder: '/work/project' }, { folder_ref: 'fld_00000000000000c3' }],
@@ -3039,36 +3067,31 @@ describe('Several folders', () => {
     r.unmount();
   });
 
-  it('one Folders label; the picks sit under the focused row only and fill it', async () => {
+  it('one Folders label; one dropdown, for the row clicked, and a pick fills that row', async () => {
     const folders = ['one', 'two', 'three'].map((n, i) => ({ ref: `fld_000000000000000${i + 1}`, name: n, machine: 'con_1', runner: 'run_1' }));
     const svc = fakeService({ sessions: [row('s1', { folder: undefined })], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders });
     const r = await mount(svc);
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
-    const picks = () => Array.from(dialog.querySelectorAll('.nd-recent button')) as HTMLButtonElement[];
     const rows = () => Array.from(dialog.querySelectorAll('input[name^="folder"]')).map((e) => (e as HTMLInputElement).value);
-    // The list follows the row with focus: it is the next sibling of that row.
-    const listAfter = (name: string) => dialog.querySelector(`input[name="${name}"]`)!.closest('.nd-frow')!.nextElementSibling?.classList.contains('nd-recent');
     // One folder: the one label, and a listed folder shows by its name.
     expect(dialog.querySelector('#nd-folders-label')?.textContent).toBe('Folder');
-    await click(picks()[0]);
+    await openFolders(dialog);
+    await click(folderRows()[0]);
     expect(rows()).toEqual(['one']);
     await click(dialog.querySelector('button.nd-add-folder') as HTMLButtonElement);
     await click(dialog.querySelector('button.nd-add-folder') as HTMLButtonElement);
     expect(dialog.querySelector('#nd-folders-label')?.textContent).toBe('Folders');
     expect(dialog.textContent).not.toMatch(/Folder \d/);
-    // One list, under the row added last (it has focus).
-    expect(dialog.querySelectorAll('.nd-recent').length).toBe(1);
-    expect(listAfter('folder-3')).toBe(true);
-    await click(picks()[2]);
+    await openFolders(dialog, 'folder-3');
+    expect(document.querySelectorAll('.ctl-menu').length).toBe(1);
+    await click(folderRows()[2]);
     expect(rows()).toEqual(['one', '', 'three']);
-    // Focus on row 2 moves the list there, and a pick fills row 2.
-    await act(async () => (dialog.querySelector('input[name="folder-2"]') as HTMLInputElement).focus());
-    expect(dialog.querySelectorAll('.nd-recent').length).toBe(1);
-    expect(listAfter('folder-2')).toBe(true);
-    expect(picks().filter((b) => b.classList.contains('on'))).toEqual([]);
-    await click(picks()[1]);
+    await openFolders(dialog, 'folder-2');
+    expect(document.querySelectorAll('.ctl-menu').length).toBe(1);
+    expect(folderRows().filter((o) => o.getAttribute('aria-selected') === 'true')).toEqual([]);
+    await click(folderRows()[1]);
     expect(rows()).toEqual(['one', 'two', 'three']);
     r.unmount();
   });
@@ -3211,31 +3234,41 @@ describe('The folder picker: the folders used last first, the rest by typing', (
     await settle();
     return { svc, r, dialog: r.container.querySelector('.new-dialog')! };
   };
-  const buttons = (d: Element) => Array.from(d.querySelectorAll('.nd-recent button')) as HTMLButtonElement[];
-  const LEAD = ['r3 · b3b3', 'r3 · a3a3', ...Array.from({ length: 8 }, (_, i) => `proj0${i + 1}`)];
+  const LEAD = ['r3 · b3b3', 'r3 · a3a3', 'proj01', 'proj02', 'proj03'];
 
-  it('shows ten, newest used first and one never used last; typing finds any other, and nothing matching leaves the ten', async () => {
+  it('shows five, newest used first and one never used last; typing finds any other, at most five, and nothing for no match', async () => {
     const { r, dialog } = await open();
-    const input = dialog.querySelector('input[name="folder"]');
-    expect(buttons(dialog).map((b) => b.textContent)).toEqual(LEAD);
+    const input = folderInput(dialog);
+    await openFolders(dialog);
+    expect(folderNames()).toEqual(LEAD);
     await setValue(input, 'proj17');
-    expect(buttons(dialog).map((b) => b.textContent)).toEqual(['proj17']);
-    // One gone from its machine is not found either.
-    await setValue(input, 'gone');
-    expect(buttons(dialog).map((b) => b.textContent)).toEqual(LEAD);
-    await setValue(input, '/somewhere/new');
-    expect(buttons(dialog).map((b) => b.textContent)).toEqual(LEAD);
+    expect(folderNames()).toEqual(['proj17']);
+    await setValue(input, 'proj');
+    expect(folderNames()).toEqual(['proj01', 'proj02', 'proj03', 'proj04', 'proj05']);
+    // One gone from its machine is not found, nor is one by its reference.
+    for (const none of ['gone', 'fld_', '/somewhere/new']) {
+      await setValue(input, none);
+      expect(document.querySelector('.ctl-menu')).toBeNull();
+      expect(input.value).toBe(none);
+    }
+    // The last matched nothing: a click, or an arrow, shows the five again.
+    await openFolders(dialog);
+    expect(folderNames()).toEqual(LEAD);
+    await setValue(input, '/nowhere');
+    await key(input, 'ArrowDown');
+    expect(folderNames()).toEqual(LEAD);
     r.unmount();
   });
 
   it('two folders of one name differ by the end of their reference, and each goes by its own', async () => {
     const { svc, r, dialog } = await open();
     await setValue(dialog.querySelector('input[name="folder"]'), 'r3');
-    expect(buttons(dialog).map((b) => [b.textContent, b.getAttribute('title')])).toEqual([
+    expect(folderRows().map((o) => [o.querySelector('.mi-l')!.textContent, o.title])).toEqual([
       ['r3 · b3b3', R3B],
       ['r3 · a3a3', R3A],
     ]);
-    await click(buttons(dialog)[1]);
+    await click(folderRows()[1]);
+    expect(folderInput(dialog).value).toBe('r3 · a3a3');
     await startWith(r, dialog, 'go');
     expect(workspaceBody(svc)).toEqual({ folder_ref: R3A, mode: 'copy' });
     r.unmount();
@@ -3256,13 +3289,19 @@ describe('The folder picker: the folders used last first, the rest by typing', (
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
-    expect(buttons(dialog).slice(0, 3).map((b) => [b.textContent, b.title])).toEqual([
+    await openFolders(dialog);
+    expect(folderRows().slice(0, 3).map((o) => [o.querySelector('.mi-l')!.textContent, o.title])).toEqual([
       ['career/r3', '/Users/ana/career/r3'],
       ['r3 · c3c3', C],
       ['Sites/r3', '/Users/ana/Sites/r3'],
     ]);
     await setValue(dialog.querySelector('input[name="folder"]'), 'sites');
-    expect(buttons(dialog).map((b) => b.textContent)).toEqual(['Sites/r3']);
+    expect(folderNames()).toEqual(['Sites/r3']);
+    // The path finds one too, where its name does not hold what is typed.
+    await setValue(folderInput(dialog), '/ana/career');
+    expect(folderNames()).toEqual(['career/r3']);
+    await click(folderRows()[0]);
+    expect(folderInput(dialog).value).toBe('career/r3');
     expect(svc.reqs.filter((q) => q.path === '/api/v0/workspaces')).toEqual([]);
     r.unmount();
   });
@@ -3272,12 +3311,137 @@ describe('The folder picker: the folders used last first, the rest by typing', (
     const input = dialog.querySelector('input[name="folder"]') as HTMLInputElement;
     await act(async () => input.focus());
     await setValue(input, 'proj17');
-    const found = buttons(dialog);
-    // The button has the focus, as after a Tab, and goes when the pick is made.
+    const found = folderRows();
     await act(async () => found[0].focus());
     await click(found[0]);
-    expect(dialog.contains(found[0])).toBe(false);
+    expect(input.value).toBe('proj17');
+    expect(document.querySelector('.ctl-menu')).toBeNull();
     expect(document.activeElement).toBe(input);
     r.unmount();
+  });
+
+  it('is closed when the form opens and on focus alone, and the form holds no list and no line on the machine', async () => {
+    const { r, dialog } = await open();
+    await act(async () => folderInput(dialog).focus());
+    expect(document.querySelector('.ctl-menu')).toBeNull();
+    expect(dialog.querySelector('.nd-recent')).toBeNull();
+    expect(dialog.textContent).not.toContain('A folder on');
+    await openFolders(dialog);
+    // Over the form, not in it, so it pushes nothing down.
+    expect(document.querySelector('.ctl-menu')).not.toBeNull();
+    expect(dialog.querySelector('.ctl-menu')).toBeNull();
+    r.unmount();
+  });
+
+  it('Esc closes the dropdown and then the dialog; Tab and a press outside close it too', async () => {
+    const { r, dialog } = await open();
+    const input = folderInput(dialog);
+    const menu = () => document.querySelector('.ctl-menu');
+    await act(async () => input.focus());
+    await openFolders(dialog);
+    await key(input, 'Tab');
+    expect(menu()).toBeNull();
+    await openFolders(dialog);
+    await act(async () => void dialog.querySelector('input[name="name"]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+    expect(menu()).toBeNull();
+    await openFolders(dialog);
+    // A press on the menu itself keeps the focus, so Esc still reaches the field.
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    await act(async () => void menu()!.dispatchEvent(press));
+    expect(press.defaultPrevented).toBe(true);
+    await key(input, 'Escape');
+    expect(menu()).toBeNull();
+    expect(r.container.querySelector('.new-dialog')).not.toBeNull();
+    await key(input, 'Escape');
+    expect(r.container.querySelector('.new-dialog')).toBeNull();
+    r.unmount();
+  });
+
+  it('the arrows move, Enter picks, and Enter on a typed name picks its best match', async () => {
+    const { r, dialog } = await open();
+    const input = folderInput(dialog);
+    await act(async () => input.focus());
+    await key(input, 'ArrowDown');
+    expect(document.querySelector('.ctl-menu .act')?.textContent).toBe(LEAD[0]);
+    await key(input, 'ArrowDown');
+    expect(await key(input, 'Enter')).toBe(true);
+    expect(input.value).toBe(LEAD[1]);
+    await setValue(input, 'proj1');
+    expect(await key(input, 'Enter')).toBe(true);
+    expect(input.value).toBe('proj10');
+    // Picked, not typed: the five used last are back.
+    await openFolders(dialog);
+    expect(folderNames()).toEqual(LEAD);
+    r.unmount();
+  });
+
+  it('Enter on a typed path is the form\'s, also when the path matches a folder', async () => {
+    const svc = fakeService({ sessions: [row('s1', { folder: '/Users/ana/Sites/r3', folder_ref: R3A })], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders: listed });
+    const r = await mount(svc);
+    await click(r.container.querySelector('#sessions button.new-session'));
+    await settle();
+    const dialog = r.container.querySelector('.new-dialog')!;
+    const input = folderInput(dialog);
+    for (const path of ['/somewhere/new', '/Users/ana/Sites']) {
+      await setValue(input, path);
+      expect(folderNames()).toEqual(path === '/Users/ana/Sites' ? ['Sites/r3'] : []);
+      expect(await key(input, 'Enter')).toBe(false);
+      expect(input.value).toBe(path);
+    }
+    await startWith(r, dialog, 'go');
+    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/Sites', mode: 'copy' });
+    r.unmount();
+  });
+
+  it('a folder\'s whole name, typed and not picked, starts there', async () => {
+    const { r, dialog, svc } = await open();
+    await setValue(folderInput(dialog), 'proj10');
+    await startWith(r, dialog, 'go');
+    expect(workspaceBody(svc)).toMatchObject({ folder_ref: expect.any(String) });
+    r.unmount();
+  });
+
+  it('a name no folder has is refused in the form, and nothing is opened', async () => {
+    const { r, dialog, svc } = await open();
+    const input = folderInput(dialog);
+    await setValue(input, 'zzz');
+    expect(dialog.querySelector('.nd-nowhere')).toBeNull();
+    await submitForm(dialog);
+    await settle();
+    expect(r.container.querySelector('.new-dialog')).not.toBeNull();
+    expect(dialog.querySelector('.nd-nowhere')?.textContent).toBe('No folder has that name. Pick one, or type a path that starts with / or ~/.');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(workspaceBody(svc)).toBeUndefined();
+    await setValue(input, 'proj10');
+    expect(dialog.querySelector('.nd-nowhere')).toBeNull();
+    r.unmount();
+  });
+
+  it('a folder whose name is what is typed comes before one used later that only holds it', async () => {
+    const folders = [
+      ...Array.from({ length: 6 }, (_, i) => ({ ref: `fld_000000000000001${i}`, name: `app-${i}`, used: `2026-11-05T09:0${i}:00Z` })),
+      { ref: 'fld_0000000000000020', name: 'app', used: '2026-10-05T09:00:00Z' },
+    ];
+    const r = await mount(fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders }));
+    await click(r.container.querySelector('#sessions button.new-session'));
+    await settle();
+    const dialog = r.container.querySelector('.new-dialog')!;
+    await setValue(folderInput(dialog), 'app');
+    expect(folderNames()).toEqual(['app', 'app-5', 'app-4', 'app-3', 'app-2']);
+    r.unmount();
+  });
+
+  it('names the machine on each row only when there is more than one', async () => {
+    const m = (name: string, id: string) => ({ id, name, role: 'runner', machine: id, online: true, last_seen: '2026-11-12T08:00:00Z', labels: [], harnesses: [] });
+    const folders = [{ ref: R3A, name: 'app', machine: 'con_a', runner: 'con_a' }];
+    for (const [runners, tag] of [[[m('mac', 'con_a')], undefined], [[m('mac', 'con_a'), m('vm', 'con_c')], 'mac']] as const) {
+      const r = await mount(fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders, runners: [...runners] }));
+      await click(r.container.querySelector('#sessions button.new-session'));
+      await settle();
+      await openFolders(r.container.querySelector('.new-dialog')!);
+      expect(folderNames()).toEqual(['app']);
+      expect(folderRows()[0].querySelector('.tag')?.textContent).toBe(tag);
+      r.unmount();
+    }
   });
 });

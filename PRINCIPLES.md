@@ -8,6 +8,13 @@ and a reviewer from another vendor checks the screen against it.
 works. The reviewer compares before and after pictures of every touched
 page, side by side.
 
+**A new form, or one redesigned,** starts from the person's real tasks.
+Write them down, walk them, and count steps and surprises. The person
+sees a mockup before any code. The reviewer walks the same tasks on the
+built form and counts again. What a choice reveals appears right below
+it, never above. Helper text is behind an info icon, not under each
+field.
+
 References are in `~/Sites/agentbus-framework/_references` (`ref/`
 below); the new ones are in `ref/frontend/`.
 

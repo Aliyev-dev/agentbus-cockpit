@@ -18,6 +18,8 @@ export interface Option {
   disabled?: boolean;
   // A group heading shown above the first option of each group.
   group?: string;
+  // The row's hover text.
+  title?: string;
 }
 
 // Bring the active choices row into the menu. A row already fully inside
@@ -61,7 +63,11 @@ const Menu: React.FC<{
   onPick: (v: string) => void;
   menuRef: React.RefObject<HTMLDivElement | null>;
   align?: 'left' | 'right';
-}> = ({ id, anchor, label, options, value, active, setActive, onPick, menuRef, align }) => {
+  // Said in place of the options while there are none.
+  empty?: React.ReactNode;
+  // A press on the menu leaves the focus in the field.
+  keepFocus?: boolean;
+}> = ({ id, anchor, label, options, value, active, setActive, onPick, menuRef, align, empty, keepFocus }) => {
   const [pos, setPos] = useState<React.CSSProperties>({ visibility: 'hidden' });
   // A detail line wraps inside the field's width, and stays on the screen.
   const wrap = options.some((o) => !!o.detail);
@@ -110,7 +116,8 @@ const Menu: React.FC<{
   }, [active, pos, options, menuRef]);
   let group: string | undefined;
   return createPortal(
-    <div id={id} className="menu ctl-menu" role="listbox" aria-label={label} ref={menuRef} style={pos}>
+    <div id={id} className="menu ctl-menu" role="listbox" aria-label={label} ref={menuRef} style={pos} onMouseDown={keepFocus ? (e) => e.preventDefault() : undefined}>
+      {options.length === 0 && empty}
       {options.map((o, i) => {
         const head = o.group && o.group !== group ? o.group : undefined;
         group = o.group;
@@ -124,6 +131,7 @@ const Menu: React.FC<{
               className={`menu-i${o.detail ? ' big' : ''}${i === active ? ' act' : ''}`}
               aria-selected={o.value === value}
               data-value={o.value}
+              title={o.title}
               disabled={o.disabled}
               onMouseEnter={() => setActive(i)}
               onClick={() => onPick(o.value)}
@@ -279,11 +287,29 @@ export interface ComboChoice {
   detail?: string;
   group?: string;
   search?: string;
+  hint?: string;
+  title?: string;
+}
+
+// How well a picker's choice answers what is typed: a name or path that is it,
+// then a name that holds it, then the search text. -1: not at all.
+function matchRank(c: ComboChoice, q: string): number {
+  const label = c.label.toLowerCase();
+  const search = (c.search ?? '').toLowerCase();
+  if (label === q || search.split('\n').includes(q)) return 0;
+  if (label.includes(q)) return 1;
+  return search.includes(q) ? 2 : -1;
 }
 
 // Combo is a text field with suggestions in the same menu: any text may be
 // typed, and a suggestion fills the field. choices, when passed, is that
 // list instead of suggestions and labels.
+//
+// With onPick it is a picker of known things, such as folders: a pick hands
+// over the choice's value, which is never shown or searched, and the caller
+// says what the field then reads. It opens on a click, on typing and on an
+// arrow key, not on focus alone. Enter takes the row it is on; with none, it is
+// the form's.
 export const Combo: React.FC<{
   name: string;
   label: string;
@@ -297,7 +323,35 @@ export const Combo: React.FC<{
   // shown with the value beside it, and searched too.
   labels?: Record<string, string>;
   choices?: ComboChoice[];
-}> = ({ name, label, value, suggestions, onChange, placeholder, disabled, className, labels, choices }) => {
+  onPick?: (v: string) => void;
+  // For a picker: the value picked now, how many choices show at most, and
+  // whether Enter takes the best match of what is typed.
+  chosen?: string;
+  max?: number;
+  firstMatch?: boolean;
+  // Said in the menu while it has no choice, such as while they are read.
+  empty?: React.ReactNode;
+  invalid?: boolean;
+  inputRef?: (el: HTMLInputElement | null) => void;
+}> = ({
+  name,
+  label,
+  value,
+  suggestions,
+  onChange,
+  placeholder,
+  disabled,
+  className,
+  labels,
+  choices,
+  onPick,
+  chosen,
+  max,
+  firstMatch,
+  empty,
+  invalid,
+  inputRef,
+}) => {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   // The list filters by what the person typed since it opened, never by a
@@ -309,7 +363,14 @@ export const Combo: React.FC<{
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const q = typed ? value.trim().toLowerCase() : '';
-  const options: Option[] = choices
+  const options: Option[] = onPick
+    ? (choices ?? [])
+        .map((c) => ({ c, rank: q ? matchRank(c, q) : 0 }))
+        .filter((x) => x.rank >= 0)
+        .sort((a, b) => a.rank - b.rank)
+        .slice(0, max)
+        .map(({ c }) => ({ value: c.value, label: c.label, hint: c.hint, title: c.title }))
+    : choices
     ? choices
         .filter((c) => {
           if (!q) return true;
@@ -320,13 +381,25 @@ export const Combo: React.FC<{
     : suggestions
         .filter((s) => !q || ((s.toLowerCase().includes(q) || !!labels?.[s]?.toLowerCase().includes(q)) && s.toLowerCase() !== q))
         .map((s) => (labels?.[s] ? { value: s, label: labels[s], hint: s } : { value: s, label: s }));
-  const shown = open && options.length > 0 && !disabled;
+  const shown = open && (options.length > 0 || !!empty) && !disabled;
+  // The row Enter takes: the one moved to, else a picker's best match.
+  const at = active < 0 && firstMatch && q && options.length > 0 ? 0 : active;
+  // A picker starts afresh each time: what was typed before it closed no
+  // longer filters.
+  const close = () => {
+    setOpen(false);
+    if (onPick) setTyped(false);
+  };
+  const take = (v: string) => {
+    (onPick ?? onChange)(v);
+    close();
+  };
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => {
       const t = e.target as Node;
       if (input.current?.contains(t) || menuRef.current?.contains(t)) return;
-      setOpen(false);
+      close();
     };
     document.addEventListener('mousedown', away);
     return () => document.removeEventListener('mousedown', away);
@@ -334,15 +407,19 @@ export const Combo: React.FC<{
   return (
     <>
       <input
-        ref={input}
+        ref={(el) => {
+          input.current = el;
+          inputRef?.(el);
+        }}
         name={name}
         type="text"
         aria-label={label}
         role="combobox"
         aria-expanded={shown}
         aria-controls={shown ? menuId : undefined}
-        aria-activedescendant={shown && options[active] ? optionId(menuId, active) : undefined}
+        aria-activedescendant={shown && options[at] ? optionId(menuId, at) : undefined}
         aria-autocomplete="list"
+        aria-invalid={invalid || undefined}
         className={className}
         value={value}
         placeholder={placeholder}
@@ -350,6 +427,7 @@ export const Combo: React.FC<{
         spellCheck={false}
         autoComplete="off"
         onFocus={() => {
+          if (onPick) return;
           if (picked.current) {
             picked.current = false;
             return;
@@ -362,7 +440,9 @@ export const Combo: React.FC<{
         // A click on the field opens the list again after Escape or a pick
         // closed it; focus alone does not come again then.
         onClick={() => {
-          if (open || disabled) return;
+          // A picker that shows nothing, for a text no choice matches, shows its
+          // choices again.
+          if ((onPick ? shown : open) || disabled) return;
           setTyped(false);
           setActive(-1);
           setOpen(true);
@@ -377,45 +457,52 @@ export const Combo: React.FC<{
           if (e.key === 'Escape' && shown) {
             e.preventDefault();
             e.stopPropagation();
-            setOpen(false);
+            close();
           } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
             setOpen(true);
+            // A closed picker opens on its first row.
+            if (onPick && !shown) {
+              setTyped(false);
+              return setActive(0);
+            }
             const n = options.length;
             const down = e.key === 'ArrowDown';
             // From no option: down is the first, up the last. The ends wrap.
             if (!n) return;
-            const next = active < 0 ? (down ? 0 : n - 1) : (active + (down ? 1 : -1) + n) % n;
+            const next = at < 0 ? (down ? 0 : n - 1) : (at + (down ? 1 : -1) + n) % n;
             setActive(next);
           } else if (e.key === 'Tab') {
-            setOpen(false);
+            close();
           } else if (
             // Enter that confirms an IME candidate (Safari reports it as keyCode 229) is the input method's.
             e.key === 'Enter' &&
             !e.nativeEvent.isComposing &&
             e.nativeEvent.keyCode !== 229 &&
             shown &&
-            active >= 0 &&
-            active < options.length
+            at >= 0 &&
+            at < options.length
           ) {
             e.preventDefault();
-            onChange(options[active].value);
-            setOpen(false);
+            take(options[at].value);
           }
         }}
       />
       {shown && input.current && (
         <Menu
+          // Placed again once the choices are there: they need more room.
+          key={options.length > 0 ? 'options' : 'empty'}
           id={menuId}
           anchor={input.current}
           label={label}
           options={options}
-          value={value}
-          active={active}
+          value={onPick ? (chosen ?? '') : value}
+          active={at}
+          empty={empty}
+          keepFocus={!!onPick}
           setActive={setActive}
           onPick={(v) => {
-            onChange(v);
-            setOpen(false);
+            take(v);
             picked.current = true;
             input.current?.focus();
           }}

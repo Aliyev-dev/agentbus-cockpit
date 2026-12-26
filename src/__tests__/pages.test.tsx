@@ -11,7 +11,7 @@ import { ApiTurn } from '../data/jobs';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { versionLabel } from '../utils/format';
 import { RunnerInfo, SavedAgent } from '../types';
-import { ev, factsOf, flush, jsonl, MachinesView, render } from './helpers';
+import { ev, factsOf, flush, jsonl, MachinesView, render, folderNames, openFolders } from './helpers';
 
 // The rows below are timed from now, and read as "3 min ago": the date stands
 // still from here on, so they read the same however slow the run.
@@ -265,8 +265,8 @@ describe('the picked machine', () => {
       />
     );
     await flush();
-    const picks = [...r.container.querySelectorAll('.nd-recent button')].map((b) => b.textContent);
-    expect(picks).toEqual(['app']);
+    await openFolders(r.container);
+    expect(folderNames()).toEqual(['app']);
     r.unmount();
   });
 
