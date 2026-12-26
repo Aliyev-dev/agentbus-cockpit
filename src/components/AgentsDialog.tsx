@@ -244,9 +244,17 @@ function formFrom(p: AgentPackage | null, hs: Harness[], harness?: string): Form
 
 // moved is the form after a change of From, of its harness or of its access. What
 // the person set stays, where the new choice can hold it. The rest is the new
-// choice's own, so nothing of the last package is left behind.
-function moved(cur: FormState, p: AgentPackage | null, hs: Harness[], to: { harness?: string; access?: string }): FormState {
+// choice's own, so nothing of the last package is left behind. A field put back to
+// what the last choice (was) gave is not one the person set.
+function moved(cur: FormState, was: AgentPackage | null, p: AgentPackage | null, hs: Harness[], to: { harness?: string; access?: string }): FormState {
   const own = formFrom(p, hs, to.harness);
+  const old = formFrom(was, hs, cur.harness);
+  const oldModel = cur.access === old.access ? old.model : startModel(accessesOf(hs.find((x) => x.name === cur.harness)).find((x) => x.kind === cur.access));
+  const set = {
+    model: !!cur.set.model && cur.model !== oldModel,
+    description: !!cur.set.description && cur.description !== old.description,
+    mode: !!cur.set.mode && cur.mode !== old.mode,
+  };
   const offers = accessesOf(hs.find((x) => x.name === own.harness));
   const find = (kind?: string) => offers.find((x) => x.kind === kind && !x.disabled);
   const picked = find(to.access) ?? (cur.set.access ? find(cur.access) : undefined);
@@ -254,16 +262,16 @@ function moved(cur: FormState, p: AgentPackage | null, hs: Harness[], to: { harn
   const access = acc?.kind ?? "";
   const same = cur.harness === own.harness && cur.access === access;
   const keepModel =
-    !!cur.set.model &&
+    set.model &&
     (same || !!acc?.models.includes(cur.model) || (!!acc?.any_model && cur.access === access && cur.model !== "" && !ownVendor(access)));
   return {
     ...cur,
     harness: own.harness,
     access,
     model: keepModel ? cur.model : access === own.access ? own.model : startModel(acc),
-    description: cur.set.description ? cur.description : own.description,
-    mode: cur.set.mode ? cur.mode : own.mode,
-    set: { ...cur.set, access: !!picked, model: keepModel },
+    description: set.description ? cur.description : own.description,
+    mode: set.mode ? cur.mode : own.mode,
+    set: { ...cur.set, ...set, access: !!picked, model: keepModel },
   };
 }
 
@@ -391,14 +399,14 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   // A field the person set, which a change of From keeps.
   const setOwn = (patch: Partial<Pick<FormState, "model" | "description" | "mode">>) =>
     setForm((cur) => cur && { ...cur, ...patch, set: { ...cur.set, ...Object.fromEntries(Object.keys(patch).map((k) => [k, true])) } });
-  const move = (to: { harness?: string; access?: string }) => setForm((cur) => cur && moved(cur, pkg, hs, { harness: cur.harness, ...to }));
+  const move = (to: { harness?: string; access?: string }) => setForm((cur) => cur && moved(cur, pkg, pkg, hs, { harness: cur.harness, ...to }));
 
   // The name, Setup, the box and what was set of its key are not a package's to
   // give, so a pick leaves them.
   const fillFrom = (p: AgentPackage | null, harness?: string) => {
     setPkg(p);
     setRoleError(null);
-    setForm((cur) => cur && moved(cur, p, hs, { harness }));
+    setForm((cur) => cur && moved(cur, pkg, p, hs, { harness }));
   };
   const packages = usePackages(editing ? undefined : loadPackages, readPackage, fillFrom);
   const readingPkg = packages.reading !== null;
@@ -680,7 +688,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
     <Dialog
       title={editing ? `Edit ${edit?.name}` : "New agent"}
       label={editing ? "Edit agent" : "New agent"}
-      className="agents-dialog agent-form"
+      className="agents-dialog agent-form agent-new"
       onClose={onClose}
       busy={busy || roleBusy}
       onSubmit={save}
@@ -721,6 +729,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     type="text"
                     value={name}
                     onChange={(e) => update({ name: e.target.value, named: true })}
+                    // A name From gave is there to type over.
+                    onFocus={(e) => !form.named && e.currentTarget.select()}
                     aria-description={AGENT_HELP.name}
                     placeholder="A short name"
                     spellCheck={false}
@@ -760,8 +770,10 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                             onSaved: (now) => {
                               setKeyStale(null);
                               saveSecret.onSaved(now);
-                              // The field goes, so the focus goes back to the choice above it.
-                              accessRef.current?.querySelector<HTMLElement>('[data-access][aria-checked="true"]')?.focus();
+                              // The field goes, so the focus goes back to the choice above it, or
+                              // to Model where there is no choice.
+                              const at = accessRef.current;
+                              (at?.querySelector<HTMLElement>('[data-access][aria-checked="true"]') ?? at?.closest('form')?.querySelector<HTMLElement>('[name="model"]'))?.focus();
                             },
                             onStale: () => {
                               setKeyStale(keyVendor);
@@ -769,7 +781,10 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                             },
                           }
                         }
-                        onPending={setKeyTyped}
+                        onPending={(now) => {
+                          setKeyTyped(now);
+                          if (!now) setKeyFirst(false);
+                        }}
                       />
                     )}
                     {keyChanged && (

@@ -1,4 +1,5 @@
 import { CommandsTable } from './CommandLine';
+import { composing } from '../utils/composing';
 import { commandEnded } from '../data/commands';
 import { ApiCommand, ApiTurn } from '../data/jobs';
 import { turnAtWork } from '../data/turnState';
@@ -268,7 +269,7 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
           if (e.target.value.trim() === String(cap)) setStoredChanged(false);
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && changed && !bad) send(n);
+          if (e.key === 'Enter' && !composing(e.nativeEvent) && changed && !bad) send(n);
         }}
       />
       <SaveReset

@@ -516,6 +516,9 @@ describe('Choose a folder: keyboard focus', () => {
     await click(picker()!.querySelector('.fd-new'));
     const box = picker()!.querySelector('input[name="new-folder"]');
     expect(focused()).toBe(box);
+    // One that ends an input method's candidates is not the box's.
+    await act(async () => void box!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true })));
+    expect(focused()).toBe(box);
     await press(box, 'Escape');
     expect(picker()!.querySelector('input[name="new-folder"]')).toBeNull();
     expect(picker()).not.toBeNull();

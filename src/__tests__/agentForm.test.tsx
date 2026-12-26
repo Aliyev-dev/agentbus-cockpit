@@ -91,6 +91,17 @@ describe('the name', () => {
     expect(q('.nd-foot .form-error')!.textContent).toBe('Give the agent a name.');
   });
 
+  it("From's own is selected on focus, to type over; a typed one is not", async () => {
+    await form();
+    const el = field('name');
+    const marked = () => el.value.slice(el.selectionStart!, el.selectionEnd!);
+    await act(async () => el.focus());
+    expect(marked()).toBe('Claude Code');
+    await type(el, 'Lead');
+    await act(async () => { el.blur(); el.setSelectionRange(4, 4); el.focus(); });
+    expect(marked()).toBe('');
+  });
+
   it('is a free one when a saved agent has it, in any capitals', async () => {
     const agents = [{ name: 'claude code' }, { name: 'Claude Code 2' }, { name: 'Reviewer' }] as SavedAgent[];
     const { create } = await form({ agents });
@@ -193,6 +204,18 @@ describe('a change of From', () => {
     expect(value('model')).toBe('sonnet');
   });
 
+  it('a field put back as it was is not one the person set', async () => {
+    await form();
+    await type(field('description'), 'Mine.');
+    await type(field('description'), '');
+    await type(field('model'), 'x');
+    await type(field('model'), '');
+    await click(q('[data-mode="copy"]'));
+    await click(q('[data-mode="direct"]'));
+    await choose(document, 'from', 'package:reviewer');
+    expect([value('model'), value('description'), picked('mode')]).toEqual(['sonnet', 'Reads a change.', 'copy']);
+  });
+
   it('keeps the access the person chose where the new harness has it, and an access picked keeps the harness', async () => {
     await form();
     await choose(document, 'from', 'package:reviewer');
@@ -269,6 +292,25 @@ describe('a missing model key', () => {
     expect(q('.key-first')).toBeNull();
     await submit();
     expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not asked for again before Create, once the field was cleared', async () => {
+    await form({ secrets: [], saveSecret: saver() });
+    await click(q('[data-access="api"]'));
+    await type(key()!, FAKE);
+    await submit();
+    expect(q('.key-first')).not.toBeNull();
+    await click(q('.key-reset'));
+    await type(key()!, FAKE);
+    expect(q('.key-first')).toBeNull();
+  });
+
+  it('gives its focus to Model where the harness has one access', async () => {
+    const one = [{ ...HARNESSES[0], access: HARNESSES[0].access!.filter((a) => a.kind === 'api') }] as Harness[];
+    await form({ loadHarnesses: async () => one, secrets: [], saveSecret: saver() });
+    await type(key()!, FAKE);
+    await click(q('.key-save'));
+    expect((document.activeElement as HTMLInputElement).name).toBe('model');
   });
 
   it('holds Create while it is on its way, and is never carried to another vendor', async () => {

@@ -2533,6 +2533,10 @@ describe('The sessions list and rename', () => {
     const box = r.container.querySelector('#sessions .title-edit input') as HTMLInputElement;
     expect(box.value).toBe('other');
     await setValue(box, '  Login fix  ');
+    // A key that ends an input method's text neither saves nor leaves.
+    for (const key of ['Enter', 'Escape']) await act(async () => void box.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing: true, bubbles: true })));
+    expect(r.container.querySelector('#sessions .title-edit input')).toBe(box);
+    expect(svc.reqs.filter((q) => q.method === 'PATCH')).toEqual([]);
     await act(async () => {
       box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });

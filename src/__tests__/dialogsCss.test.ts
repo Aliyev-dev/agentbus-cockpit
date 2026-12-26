@@ -37,12 +37,12 @@ describe('both dialogs', () => {
   });
 
   it('hang New agent alone from the top of the page, so a taller form grows down', () => {
-    const top = rules('.modal-back:has(> .agents-dialog)').at(-1)!;
+    const top = rules('.modal-back:has(> .agent-new)').at(-1)!;
     expect(top).toMatch(/align-items:\s*flex-start/);
     expect(top).toMatch(/padding-top:\s*max\(0\.75rem, 3vh\)/);
     expect(rules('.modal-back').some((r) => /align-items:\s*center/.test(r))).toBe(true);
     // It ends above the window's lower edge.
-    expect(rules('.agents-dialog').at(-1)!).toContain('max-height: calc(100dvh - 0.75rem - max(0.75rem, 3vh))');
+    expect(rules('.agent-new').at(-1)!).toContain('max-height: calc(100dvh - 0.75rem - max(0.75rem, 3vh))');
   });
 
   it('draw "(optional)" plain, not in the label’s bold', () => {

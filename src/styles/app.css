@@ -900,14 +900,14 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .agents-dialog, .session-dialog { max-height: calc(100dvh - 1.5rem); overflow-y: auto; }
 /* New agent hangs from the top of the page: when a choice makes it taller it
    grows down, and nothing above the choice moves. */
-.modal-back:has(> .agents-dialog) { align-items: flex-start; padding-top: max(0.75rem, 3vh); }
-.agents-dialog { max-height: calc(100dvh - 0.75rem - max(0.75rem, 3vh)); }
+.modal-back:has(> .agent-new) { align-items: flex-start; padding-top: max(0.75rem, 3vh); }
+.agent-new { max-height: calc(100dvh - 0.75rem - max(0.75rem, 3vh)); }
 /* What a choice reveals is right under it, inside its own field, a little closer
    than the next field. */
 .nd-field > .under { display: flex; flex-direction: column; gap: 0.1875rem; margin-top: 0.4375rem; }
 .nd-field > .under > span:first-child { font-size: var(--fs-m); font-weight: 600; color: var(--ink); }
-.agents-dialog .nd-field > :is(.form-warn, .form-error, .sign-in-fault) { margin-top: 0.3125rem; }
-.agents-dialog .cs-input .btn { min-height: 2.25rem; }
+.agent-new .nd-field > :is(.form-warn, .form-error, .sign-in-fault) { margin-top: 0.3125rem; }
+.agent-new .cs-input .btn { min-height: 2.25rem; }
 .new-dialog .nd-field > .ad-fixed { font-size: var(--fs-s); font-weight: 400; color: var(--ink2); }
 .ctl-menu > .menu-none { display: block; padding: 0.375rem 0.625rem; font-size: var(--fs-m); color: var(--ink3); }
 /* What its key may: a line for each switch. The label's row keeps its height when

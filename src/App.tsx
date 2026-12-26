@@ -1364,10 +1364,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     };
   }, [dataSource, agentsDialog, agentsKey, page, agentsChanges]);
   // Read with the agents, so the secrets (each agent's key-set) are read at
-  // the same moment; when an agent's form opens; and when a key typed in it was
-  // refused as changed elsewhere.
+  // the same moment; when an agent's form opens, also on Packages; and after a key
+  // typed in it was saved or refused, so no older read undoes it.
   useEffect(() => {
-    if (!dataSource.listSecrets || (page !== 'cockpit' && page !== 'agents' && page !== 'map')) return;
+    if (!dataSource.listSecrets || (page !== 'cockpit' && page !== 'agents' && page !== 'map' && page !== 'packages')) return;
     let active = true;
     dataSource.listSecrets().then(
       (list) => active && setSecrets(list),
@@ -2197,7 +2197,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       saveSecret={
         secretsApi && {
           put: secretsApi.put,
-          onSaved: (now) => setSecrets((l) => [...(l ?? []).filter((x) => x.name !== now.name), now]),
+          onSaved: (now) => {
+            setSecrets((l) => [...(l ?? []).filter((x) => x.name !== now.name), now]);
+            setSecretsReads((n) => n + 1);
+          },
           onStale: () => setSecretsReads((n) => n + 1),
         }
       }

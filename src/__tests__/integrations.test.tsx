@@ -218,6 +218,12 @@ afterEach(() => {
 });
 
 describe('Packages', () => {
+  it('reads the model keys kept, for the agent form it opens', async () => {
+    const s = service();
+    await open('/packages');
+    expect(s.log.some((x) => x.path === '/api/v0/secrets')).toBe(true);
+  });
+
   it('has a sub-panel for agents and integrations, and lists each package with what it is and what it still needs', async () => {
     service();
     const c = await open('/packages');

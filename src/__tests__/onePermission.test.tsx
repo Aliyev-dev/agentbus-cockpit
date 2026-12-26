@@ -338,7 +338,13 @@ describe('nothing typed is lost', () => {
   });
 
   it('a model key pasted in the form is saved with the call the Models page makes, and its field goes', async () => {
-    const s = service((call) => (call === 'PUT /secrets/model/anthropic' ? json({ name: 'model/anthropic', set: true }) : undefined));
+    const kept: object[] = [];
+    const s = service((call) => {
+      if (call === 'GET /secrets') return json({ secrets: kept });
+      if (call !== 'PUT /secrets/model/anthropic') return undefined;
+      kept.push({ name: 'model/anthropic', set: true });
+      return json(kept[0]);
+    });
     const c = await open('/agents');
     await openForm(c);
     await click(c.querySelector('[data-access="api"]'));
