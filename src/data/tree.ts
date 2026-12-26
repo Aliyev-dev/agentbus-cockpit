@@ -141,6 +141,22 @@ export function runningAsks(tree: WorkTree, session: string): TreeNode[] {
   return tree.node(session)?.children.filter((c) => c.live) ?? [];
 }
 
+// What an archive of session takes with it, as the service picks them: every
+// session it opened that is not archived, at any depth, below an archived one
+// too, whatever its turns do.
+export function goesWith(sessions: readonly SessionSummary[], session: string): string[] {
+  const opener = new Map(sessions.map((s) => [s.id, s.opened_by]));
+  const below = (id: string) => {
+    const seen = new Set<string>();
+    for (let up = opener.get(id); up && !seen.has(up); up = opener.get(up)) {
+      if (up === session) return true;
+      seen.add(up);
+    }
+    return false;
+  };
+  return sessions.filter((s) => !s.archived && s.id !== session && below(s.id)).map((s) => s.id);
+}
+
 // Every queued or running turn at a node and below it: what its Stop stops.
 export function turnsBelow(n: TreeNode): string[] {
   return [...n.turns, ...n.children.flatMap(turnsBelow)];

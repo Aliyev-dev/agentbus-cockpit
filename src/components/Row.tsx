@@ -56,6 +56,9 @@ export interface RowProps {
   // row does its own thing.
   onSelect?: () => void;
   on?: boolean;
+  // What a click on the name does once the row is picked. The name stays the
+  // same button, so the keyboard's focus stays on it as the row is picked.
+  onName?: { label: string; run: () => void };
   className?: string;
   // What opens under the row, such as a field.
   children?: React.ReactNode;
@@ -71,7 +74,7 @@ function onRow(e: React.MouseEvent): boolean {
   return e.currentTarget.contains(at) && (!hit || hit.classList.contains('row-name') || !e.currentTarget.contains(hit));
 }
 
-export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], actions, depth = 0, onSelect, on, className, children, ...ids }) => {
+export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], actions, depth = 0, onSelect, on, onName, className, children, ...ids }) => {
   const columns = useContext(Columns);
   const cell = columns ? 'cell' : undefined;
   const values = data.map((d, i) => (
@@ -92,9 +95,15 @@ export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], a
         {icon && <span className="row-ic">{icon}</span>}
         <div className="row-tx">
           <div className="row-n">
-            {onSelect ? (
-              // Its click reaches the row's.
-              <button type="button" className="row-name" title={typeof name === 'string' ? name : undefined}>
+            {onSelect || onName ? (
+              // Without onSelect it does onName's; else its click reaches the row's.
+              <button
+                type="button"
+                className={`row-name${onSelect ? '' : ' s-tt-edit'}`}
+                title={typeof name === 'string' ? name : undefined}
+                aria-label={onSelect ? undefined : onName?.label}
+                onClick={onSelect ? undefined : onName?.run}
+              >
                 {name}
               </button>
             ) : (

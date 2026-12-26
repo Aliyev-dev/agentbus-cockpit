@@ -31,10 +31,15 @@ const removed = (machine: string, r: Record<string, unknown>, o: Partial<Cockpit
 // A service with these archive events; mode copy unless told.
 async function open(opts: { events?: CockpitEvent[]; row?: Partial<SessionSummary>; extra?: Partial<DataSource> } = {}) {
   let events = opts.events ?? [];
-  const archiveSession = vi.fn(async (_id: string, _on: boolean) => 'ok' as const);
+  // The service's own word, which its list says.
+  let stored: boolean | undefined;
+  const archiveSession = vi.fn(async (_id: string, on: boolean) => {
+    stored = on || undefined;
+    return 'ok' as const;
+  });
   const getArchiveEvents = vi.fn(async (_id: string) => events);
   const base = liveReplay(finished);
-  const rows = async () => (await base.source.getSessions()).map((s) => ({ ...s, sandbox: true, mode: 'copy' as const, last: LAST, ...opts.row }));
+  const rows = async () => (await base.source.getSessions()).map((s) => ({ ...s, sandbox: true, mode: 'copy' as const, last: LAST, archived: stored, ...opts.row }));
   const lr = liveReplay(finished, {
     getSessions: rows,
     archiveSession,
@@ -59,6 +64,8 @@ async function open(opts: { events?: CockpitEvent[]; row?: Partial<SessionSummar
     c,
     archiveSession,
     getArchiveEvents,
+    // A message brought it back.
+    broughtBack: () => void (stored = undefined),
     // The stream starts over from a new snapshot of the rows.
     restart: () => act(() => restart()),
     set: (e: CockpitEvent[]) => void (events = e),
@@ -113,8 +120,8 @@ describe('Archive, where it removes files', () => {
     const s = await open({ row: { sandbox: false, mode: 'direct' } });
     await click(s.btn());
     await flush();
-    expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(archiveLine(true));
-    expect(archiveLine(true)).toBe('It leaves the list. To bring it back, unarchive it.');
+    expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(archiveLine('direct'));
+    expect(archiveLine('direct')).toBe('It leaves the list. To bring it back, unarchive it.');
     s.r.unmount();
   });
 
@@ -200,6 +207,7 @@ describe('An archived session', () => {
   it('a message that brings it back (session.archived, archived false) undoes the click', async () => {
     const s = await openArchived([archived()]);
     expect(s.btn().textContent).toBe('Unarchive');
+    s.broughtBack();
     await act(async () => s.push(ev({ seq: 20, session: 'c1', kind: 'session.archived', archive_why: 'message' })));
     await until(() => s.btn().textContent === 'Archive', 'the session back');
     expect(s.note()).toBeNull();
@@ -210,6 +218,7 @@ describe('An archived session', () => {
     const s = await openArchived([archived()]);
     expect(s.btn().textContent).toBe('Unarchive');
     // No session.archived is heard: the new snapshot alone says it is back.
+    s.broughtBack();
     await s.restart();
     await flush();
     expect(s.btn().textContent).toBe('Archive');
