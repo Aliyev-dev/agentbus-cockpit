@@ -231,13 +231,6 @@ const TURN_DATA_KINDS = new Set([
   'run.ended',
 ]);
 
-// Kinds that change what a session that was left would show: the turns it
-// has, their state or replies, or what applying it would write. On these the
-// kept copy of it goes (KeptSession). A model call of a turn still at work is
-// not one: its live line comes from the stream, and the read that follows an
-// open brings its cost.
-const KEPT_KINDS = new Set([...PREVIEW_KINDS, 'turn.started', 'turn.taken', 'turn.completed', 'run.started', 'run.ended']);
-
 // agentNamed says a settings.changed of agents names agent id: its keys are
 // agent ids, or id.field such as a_1234.model.
 function agentNamed(keys: unknown, id: string): boolean {
@@ -311,32 +304,21 @@ interface PreviewRead {
   error: string | null;
 }
 
-// A session as it was when the person left it, to show at once when they come
-// back. It is kept only while the stream says nothing changed in it.
-interface KeptSession {
-  shown: Shown;
-  preview?: PreviewRead;
-}
-
 // A session ready to go on screen, and the turn selected in it.
 interface NextSession {
   shown: Shown;
   turn: string | null;
-  // Set when it is one that was kept, not one just read.
-  kept?: KeptSession;
+  // The session's events streamed since its read began.
+  streamed: CockpitEvent[];
 }
 
-// How long the session on screen stays while the one picked is still being
-// read. Only a slow read gets this far.
+// How long after the click the session on screen may stay while the one
+// picked is read. Then the loading line takes its place, and a session whose
+// turns and their text are read is drawn without waiting for more.
 export const SLOW_OPEN_MS = 400;
-
-// Whether a streamed event changes what a kept session shows.
-function changesKept(event: CockpitEvent, { shown }: KeptSession): boolean {
-  const { id, workspace } = shown.session;
-  if (event.kind === 'events.dropped') return changesTurns(event, id);
-  if (WORKSPACE_KINDS.has(event.kind)) return !!workspace && (event as { workspace?: unknown }).workspace === workspace;
-  return KEPT_KINDS.has(event.kind) && eventSession(event, shown) === id;
-}
+// How long the turns wait for their text, so they are drawn once, whole. Only
+// a read that hangs gets this far.
+export const TEXT_WAIT_MS = 5000;
 
 // Add streamed events to the loaded turns they belong to.
 function mergeIntoDetails(details: Record<string, TurnDetail>, events: CockpitEvent[]): Record<string, TurnDetail> {
@@ -470,42 +452,45 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // the pick selects the session level. Only the first pick on load keeps
   // the default, turn 1.
   //
-  // The session on screen stays until the one picked can be drawn: at once
-  // when it was kept, else once it is read (next, putOnScreen).
-  const kept = useRef(new Map<string, KeptSession>());
+  // The session on screen stays until the one picked can be drawn (next,
+  // putOnScreen).
   // The selected session, read and not on screen yet.
   const [next, setNext] = useState<NextSession | null>(null);
   const chooseSession = (sessionId: string | null) => {
-    if (!shownId || shownId === sessionId) selectSessionLevel();
-    if (sessionId === selectedSessionRef.current) return;
+    if (!shownId) selectSessionLevel();
+    if (sessionId === selectedSessionRef.current) {
+      // It could not be read: read it again.
+      if (openError !== null) setReloadKey((k) => k + 1);
+      return;
+    }
     // On a page of its own, or a narrow screen's list, no conversation is
     // seen: there is none to keep.
-    if (pageShown || (columns.narrow && columns.column === 'sessions')) putOnScreen.current(null);
-    const back = sessionId === null ? undefined : kept.current.get(sessionId);
-    setNext(back ? { shown: back.shown, turn: back.shown.session.turnsList[0]?.id ?? null, kept: back } : null);
+    if (sessionId !== shownId && (pageShown || (columns.narrow && columns.column === 'sessions'))) putOnScreen.current(null);
+    setNext(null);
     setSelectedSessionId(sessionId);
   };
   // The one place the session on screen changes to another (or to none: null).
-  // The header, the chat and the panel change in one drawing.
+  // The header, the chat and the panel change in one drawing, and what belongs
+  // to the session left goes with it. failed: the picked one cannot be read,
+  // so the draft it was started from gives way to the reason.
   const drawnOnce = useRef(false);
-  const putOnScreen = useRef<(to: NextSession | null) => void>(() => {});
-  putOnScreen.current = (to) => {
+  const putOnScreen = useRef<(to: NextSession | null, failed?: boolean) => void>(() => {});
+  putOnScreen.current = (to, failed) => {
+    const picked = selectedSessionRef.current;
     if (!to || to.shown.session.id !== shownId) {
-      // One whose turns are being read again is not kept: it has changed.
-      if (shown && dataSource.subscribe && feed.stream && !turnReads.current.has(shown.session.id))
-        kept.current.set(shown.session.id, { shown, preview: previewReads.current.has(shown.session.id) ? undefined : previews[shown.session.id] });
-      if (to) kept.current.delete(to.shown.session.id);
-      const picked = selectedSessionRef.current;
-      const was = to?.kept?.preview;
-      setPreviews((cur) => {
-        const p = picked === null ? undefined : (cur[picked] ?? was);
-        return p ? { [p.session]: p } : {};
-      });
+      setPreviews((cur) => (picked !== null && cur[picked] ? { [picked]: cur[picked] } : {}));
       setDraft((d) => (d?.leaving ? null : d));
+      if (failed && draft?.session && draft.session === picked) {
+        // Text typed since its message was sent goes on in its session.
+        const typed = boxes.get(draftKey(draft.id));
+        if (typed) boxes.set(picked, typed);
+        setDraft(null);
+      }
       // A session opens on its own session panel. Only the first one drawn
       // opens on turn 1.
       if (drawnOnce.current) selectSessionLevel();
       setSelectedCallId(null);
+      setApplyOpen(false);
     }
     if (to) drawnOnce.current = true;
     setShown(to?.shown ?? null);
@@ -749,9 +734,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // TEXT_EAGER turns and every running one when the list is read (the chat
   // opens at its end), and an older turn when the chat scrolls near it
   // (loadNear). At most TEXT_AT_ONCE reads run at once. Every text already
-  // cached is used, wherever its turn is.
+  // cached is used, wherever its turn is. each hears of every text as it comes.
   const loadTexts = useCallback(
-    async (sessionId: string, rows: Turn[], want?: ReadonlySet<string>): Promise<Record<string, TurnText>> => {
+    async (sessionId: string, rows: Turn[], want?: ReadonlySet<string>, each?: (id: string, text: TurnText) => void): Promise<Record<string, TurnText>> => {
       const load = dataSource.getTurnText?.bind(dataSource);
       const cache = turnTexts.current;
       const out: Record<string, TurnText> = {};
@@ -763,8 +748,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         // brings more text drops the cached copy (TEXT_KINDS).
         const ended = turnOver(t.state);
         const hit = ended ? cache[`${sessionId}\n${t.id}`] : undefined;
-        if (hit) out[t.id] = hit;
-        else if (load && (want ? want.has(t.id) : eager.has(t.id) || !ended)) missing.push({ id: t.id, ended });
+        if (hit) {
+          out[t.id] = hit;
+          each?.(t.id, hit);
+        } else if (load && (want ? want.has(t.id) : eager.has(t.id) || !ended)) missing.push({ id: t.id, ended });
       }
       if (load && missing.length > 0) {
         await inBatches(
@@ -775,6 +762,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
               const drops = textDrops.current;
               const text = await load(sessionId, id);
               out[id] = text;
+              each?.(id, text);
               // Cache only a turn that had ended when the fetch started, so a
               // running turn's text never poisons the ended-turn cache and the
               // final reply is read once the turn ends.
@@ -1070,7 +1058,6 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           if (live.backfill) backfillLive.current(event.session, event.turn!);
         }
         const s = shownRef.current;
-        for (const [id, k] of kept.current) if (changesKept(event, k)) kept.current.delete(id);
         // The shown session: an event of a loaded turn joins that turn, and
         // an event that changes the turn list (not yet counted in it) reads
         // the list again. While a session's turns load, its events wait.
@@ -1110,7 +1097,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           if (evSession === id && PREVIEW_KINDS.has(event.kind)) {
             readPreviewRef.current(id);
             // The apply panel holds Apply while the turn finishes; its end frees it.
-            if (event.kind === 'turn.ended') setTurnEnds((n) => n + 1);
+            if (event.kind === 'turn.ended' && id === s?.session.id) setTurnEnds((n) => n + 1);
           } else if (
             // A discard, update (or Merge), close or failed action of its
             // workspace ended: its job has no session, so it is matched
@@ -1183,7 +1170,6 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       // session again so its turns are not older than the stream.
       (snapshot, cursor) => {
         snapshotGen.current++;
-        kept.current.clear();
         feed.restarted();
         takeList({ sessions: snapshot, store: cursor?.store, seq: cursor?.seq }, 'stream');
         // The stream starts over: the live turns are read again from it.
@@ -1202,7 +1188,6 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         if (!up) streamDropped = true;
         else if (streamDropped) {
           streamDropped = false;
-          kept.current.clear();
           setListKey((k) => k + 1);
           setReloadKey((k) => k + 1);
           setAgentsChanges((n) => n + 1);
@@ -1211,8 +1196,6 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     );
     return () => {
       if (refreshTimer) clearTimeout(refreshTimer);
-      // Nothing says any more what changes in the sessions kept.
-      kept.current.clear();
       // Let go on purpose: no stream is not a dropped one.
       setStreamUp(undefined);
       unsubscribe();
@@ -1267,9 +1250,14 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     // Keep a session chosen by hand even when it is an asked one off the list
     // (opened from its ask's origin link); only fall back to a person session.
     if (selectedSessionId !== null && sessions.some((s) => s.id === selectedSessionId)) return;
-    const next = openFirst?.id ?? null;
-    if (selectedSessionId === null) setSelectedSessionId(next);
-    else chooseSession(next);
+    if (selectedSessionId === null) {
+      setSelectedSessionId(openFirst?.id ?? null);
+      return;
+    }
+    // The one picked left the list while it opened: what is on screen stays,
+    // the draft being left too.
+    setDraft((d) => (d?.leaving ? { ...d, leaving: false } : d));
+    chooseSession(sessions.some((s) => s.id === shownId) ? shownId : (openFirst?.id ?? null));
   }, [sessions, personSessions, openFirst]);
 
   // A session the cockpit just started is selected as soon as it is listed.
@@ -1843,6 +1831,17 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         }),
       ];
     };
+  // Text for the box of a session that has left the screen since: after what
+  // is typed there. A session started from a draft may be named by the draft.
+  const addToBox = useRef<(id: string, text: string) => void>(() => {});
+  addToBox.current = (id, text) => {
+    const k = Object.keys(pendingAlias).find((x) => pendingAlias[x] === id) ?? id;
+    const all = boxes.get(k)?.trim() ? `${boxes.get(k)}\n${text}` : text;
+    boxes.set(k, all);
+    // Its box, if it is on screen again, takes it from here.
+    setPrefill({ session: k, text: all });
+  };
+  const textBack = useCallback((id: string, text: string) => addToBox.current(id, text), []);
   const shownSessionId = shownId;
   const onPending = useCallback(
     (update: PendingUpdate) => {
@@ -1976,16 +1975,29 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // session, its turns and the open turn change on screen together.
   // Why the selected session could not be read, in the API's words.
   const [openError, setOpenError] = useState<string | null>(null);
+  // SLOW_OPEN_MS have passed since the click: nothing but the turns and their
+  // text holds the session back any more.
+  const [lateId, setLateId] = useState<string | null>(null);
+  const late = lateId !== null && lateId === selectedSessionId;
+  const leavingDraft = !!draft?.leaving;
+  useEffect(() => {
+    if (selectedSessionId === null) return;
+    const timer = setTimeout(() => setLateId(selectedSessionId), SLOW_OPEN_MS);
+    return () => {
+      clearTimeout(timer);
+      setLateId(null);
+    };
+  }, [selectedSessionId, leavingDraft]);
   useEffect(() => {
     setOpenError(null);
     if (selectedSessionId === null) {
-      setShown(null);
-      setSelectedTurnId(null);
+      putOnScreen.current(null);
       return;
     }
     let active = true;
     const sessionId = selectedSessionId;
-    streamedRef.current = [];
+    const streamed: CockpitEvent[] = [];
+    streamedRef.current = streamed;
     (async () => {
       const list = await dataSource.getTurns(sessionId);
       if (!active) return;
@@ -1993,25 +2005,42 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       const prev = selectedTurnRef.current;
       const held = sameSession && prev ? list.turns.find((t) => t.id === prev) : undefined;
       const pick = held ?? list.turns[0] ?? null;
-      const details: Record<string, TurnDetail> = {};
       // The turn at work of an open session shows its live line, from its
       // events so far.
       const isOpen = !!dataSource.subscribe && allSessionsRef.current?.find((s) => s.id === sessionId)?.open;
       const atWork = isOpen ? list.turns.find((t) => turnAtWork(t.state)) : undefined;
       const liveHeld = !!atWork && liveTurnsRef.current[sessionId]?.turn === atWork.id && !liveReads.current.has(`${sessionId}/${atWork.id}`);
       // Each shown turn's text comes from the single turn. All of it is read
-      // before the turns go on screen, so they show whole.
-      const [texts, d] = await Promise.all([
-        loadTexts(sessionId, list.turns),
-        pick ? dataSource.getTurn(sessionId, pick.id) : null,
+      // before the turns go on screen, so they show whole; but a session not
+      // on screen waits TEXT_WAIT_MS at most. A text that comes later joins the
+      // turns drawn; the events of the turn picked are then read by its own
+      // effect.
+      const texts: Record<string, TurnText> = {};
+      const details: Record<string, TurnDetail> = {};
+      let drawn = false;
+      const reads = Promise.all([
+        loadTexts(sessionId, list.turns, undefined, (id, text) => {
+          if (!drawn) texts[id] = text;
+          else setShown((cur) => (cur?.session.id === sessionId ? { ...cur, texts: { [id]: text, ...cur.texts } } : cur));
+        }),
+        pick &&
+          dataSource.getTurn(sessionId, pick.id).then(
+            (d) => void (details[pick.id] ??= d ?? turnDetail([])),
+            (err) => {
+              if (sameSession) throw err;
+              console.warn(`Reading turn ${pick.id} failed:`, err);
+            }
+          ),
         atWork && !liveHeld ? backfillLive.current(sessionId, atWork.id) : undefined,
       ]);
+      await (sameSession ? reads : Promise.race([reads, new Promise((done) => setTimeout(done, TEXT_WAIT_MS))]));
       if (!active) return;
-      if (pick) details[pick.id] = d ?? turnDetail([]);
+      drawn = true;
       const row = allSessionsRef.current?.find((s) => s.id === sessionId) ?? emptyRow(sessionId);
       setNext({
-        shown: { session: { ...row, turnsList: list.turns }, cursor: { store: list.store, seq: list.seq }, details, texts, older: !!list.older },
+        shown: { session: { ...row, turnsList: list.turns }, cursor: { store: list.store, seq: list.seq }, details: { ...details }, texts, older: !!list.older },
         turn: pick?.id ?? null,
+        streamed,
       });
     })().catch((err) => {
       if (!active) return;
@@ -2019,7 +2048,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       if (isUnauthorized(err)) return;
       // The reason takes the place of the session on screen.
       setOpenError((err as Error).message);
-      if (shownRef.current?.session.id !== sessionId) putOnScreen.current(null);
+      if (shownRef.current?.session.id !== sessionId) putOnScreen.current(null, true);
     });
     return () => {
       active = false;
@@ -2082,61 +2111,60 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // The archive note at the end of an archived session, read for the one picked.
   const selectedRow = selectedSessionId === null ? undefined : allSessions?.find((s) => s.id === selectedSessionId);
   const selectedArchived = !!selectedRow && !!withSaid([selectedRow], settledSaid)[0].archived;
-  const archive = useArchive(dataSource, removes && selectedArchived ? selectedSessionId : null, `${archiveRev}/${reloadKey}`);
+  const archive = useArchive(dataSource, removes && selectedArchived ? selectedSessionId : null, shownId === selectedSessionId ? null : shownId, `${archiveRev}/${reloadKey}`);
   const archiveRead = archive(selectedSessionId);
-  // Whether all that the picked session's first drawing needs is read: what the page
-  // reads once (the agents and their sign-in, the queue, what the service can
-  // do), and what is the session's own. A read that failed counts as read.
-  // The apply preview is not waited for: it may be a job on the machine, which
-  // takes up to 30 s. Its bar has its place kept instead (barLater).
+  // Whether all that draws the picked session whole is read: what the page
+  // reads once, for the first one drawn (the agents and their sign-in, the
+  // queue, what the service can do), and what is the session's own. A read
+  // that failed counts as read. It is waited for until the limit (late), never
+  // longer. The apply preview is not waited for: it may be a job on the
+  // machine, which takes up to 30 s. Its bar has its place kept instead
+  // (barLater).
   const pageRead =
     (!dataSource.listAgents || savedAgents !== undefined || agentsFailed) &&
     (!dataSource.listSecrets || secrets !== undefined || secretsFailed) &&
     (runners.runners !== undefined || runners.error !== null) &&
     (!queueView || !!queueView.read) &&
-    !commands?.reading &&
+    (!dataSource.getCommands || settingsMade !== null) &&
     steers !== undefined;
   const ownRead =
     queuedTold &&
+    !commands?.reading(selectedSessionId ?? '') &&
     (!selectedArchived || removes === false || !dataSource.getArchiveEvents || archiveRead.facts !== undefined || archiveRead.error !== undefined) &&
-    (!dataSource.getCommands || (settingsMade !== null && (!mayHoldCommands || commandsBySession[selectedSessionId ?? ''] !== undefined)));
-  // A session is drawn once, whole. One on screen already is only brought up
-  // to date, and one started from a draft takes the draft's place.
-  const canDraw = selectedSessionId !== null && (shownId === selectedSessionId || pendingAlias[selectedSessionId] !== undefined || (pageRead && ownRead));
+    (!dataSource.getCommands || !mayHoldCommands || commandsBySession[selectedSessionId ?? ''] !== undefined);
+  // One on screen already is only brought up to date, and one started from a
+  // draft takes the draft's place.
+  const canDraw = selectedSessionId !== null && (late || shownId === selectedSessionId || pendingAlias[selectedSessionId] !== undefined || ((drawnOnce.current || pageRead) && ownRead));
   useLayoutEffect(() => {
-    if (!next || !canDraw || next.shown.session.id !== selectedSessionId) return;
-    setNext(null);
-    if (next.kept) {
-      // Changed since: its read is on the way.
-      if (kept.current.get(selectedSessionId) === next.kept) putOnScreen.current(next);
+    if (selectedSessionId === null) return;
+    if (!next) {
+      // A slow read: what was on screen gives way to the loading line.
+      if (late && shownId !== selectedSessionId && (shownId !== null || leavingDraft)) putOnScreen.current(null);
       return;
     }
+    if (!canDraw || next.shown.session.id !== selectedSessionId) return;
+    setNext(null);
     // Events streamed since the read began join their turn; one that changed
     // the list after its cursor reads the list again.
-    const streamed = streamedRef.current ?? [];
-    streamedRef.current = null;
+    const { streamed } = next;
+    if (streamedRef.current === streamed) streamedRef.current = null;
     const { session, cursor, details } = next.shown;
     // A reload of the same session keeps the turn objects that did not
-    // change, so it renders only the turns that did, and the turn picked
-    // meanwhile.
-    const same = shown?.session.id === selectedSessionId;
+    // change, so it renders only the turns that did, the turn picked
+    // meanwhile, and the events read of turns that had ended.
+    const same = shown?.session.id === selectedSessionId ? shown : null;
+    const ended = same?.session.turnsList.filter((t) => turnOver(t.state) && same.details[t.id]).map((t) => [t.id, same.details[t.id]]);
     putOnScreen.current({
+      ...next,
       shown: {
         ...next.shown,
-        session: { ...session, turnsList: keepRows(same ? shown.session.turnsList : [], session.turnsList) },
-        details: mergeIntoDetails(details, streamed.filter((e) => e.session === selectedSessionId)),
+        session: { ...session, turnsList: keepRows(same?.session.turnsList ?? [], session.turnsList) },
+        details: { ...Object.fromEntries(ended ?? []), ...mergeIntoDetails(details, streamed.filter((e) => e.session === selectedSessionId)) },
       },
       turn: same && session.turnsList.some((t) => t.id === selectedTurnId) ? selectedTurnId : next.turn,
     });
     if (streamed.some((e) => changesTurns(e, selectedSessionId) && !countedIn(cursor, e))) refreshTurns.current(selectedSessionId);
-  }, [next, canDraw, selectedSessionId]);
-  // A slow read: what was on screen gives way to the loading line.
-  const waiting = selectedSessionId !== null && shownId !== selectedSessionId && (shownId !== null || !!draft?.leaving);
-  useEffect(() => {
-    if (!waiting) return;
-    const slow = setTimeout(() => putOnScreen.current(null), SLOW_OPEN_MS);
-    return () => clearTimeout(slow);
-  }, [waiting, selectedSessionId]);
+  }, [next, canDraw, late, selectedSessionId, shownId, leavingDraft]);
   // The session as the screens see it: its latest row and its turns.
   const sessionView: SessionDetail | null = shown
     ? {
@@ -2199,6 +2227,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     boxes.set(k, u.text);
     // The box on screen takes it from here; one that opens now reads it above.
     setPrefill({ session: k, text: u.text });
+    // Back in a draft being left: it stays.
+    if (draft && k === draftKey(draft.id)) setDraft({ ...draft, leaving: false });
     if (k === (draft ? draftKey(draft.id) : shownId)) return;
     nextSend();
     setAwaitedTurn(null);
@@ -2550,7 +2580,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           prefill={prefill}
           onPrefillTaken={() => setPrefill(null)}
           onDraftChange={onDraftChange}
-          onSend={sendDraft}
+          onTextBack={textBack}
+          onSend={draft.leaving ? undefined : sendDraft}
           onOpenAgent={canKeepAgents && dataSource.updateAgent ? openAgent : undefined}
           pending={pendingBySession[draftKey(draft.id)] ?? NO_PENDING}
           onCancelQueued={cancelQueued}
@@ -2587,6 +2618,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           again={again}
           offers={offers}
           onDraftChange={onDraftChange}
+          onTextBack={textBack}
           queuedTurn={queuedTurn}
           keyed={!!dataSource.queuedTurn}
           pending={pendingBySession[pendingKey(sessionView.id)] ?? NO_PENDING}

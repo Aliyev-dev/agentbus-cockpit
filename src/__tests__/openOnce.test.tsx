@@ -6,7 +6,7 @@
 // in drawings, never in time.
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { App, SLOW_OPEN_MS } from '../App';
+import { App, SLOW_OPEN_MS, TEXT_WAIT_MS } from '../App';
 import { NARROW_QUERY } from '../columns';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { TurnsClient } from '../data/jobs';
@@ -19,8 +19,10 @@ const BASE = 'http://cockpit.test';
 // How many turns of the loop an answer takes; a path held is not answered
 // until it is let go.
 type Lag = (path: string, params: URLSearchParams) => number | Promise<void>;
+// What a write answers, when it is not the usual 202.
+type Answer = (path: string) => undefined | [number, unknown] | Promise<undefined | [number, unknown]>;
 
-function serve(svc: OpenService, lag: Lag) {
+function serve(svc: OpenService, lag: Lag, answer: Answer = () => undefined) {
   const enc = new TextEncoder();
   const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
   const reads: string[] = [];
@@ -40,7 +42,8 @@ function serve(svc: OpenService, lag: Lag) {
       );
     if (init?.method && init.method !== 'GET') {
       writes.push(`${init.method} ${url.pathname.replace('/api/v0/', '')} ${init.body ?? ''}`);
-      return new Response(JSON.stringify({ session: 'short', turn: 'short-9', state: 'submitted', event: 'e1' }), { status: 202 });
+      const [status, body] = (await answer(url.pathname.replace('/api/v0/', ''))) ?? [202, { session: 'short', turn: 'short-9', state: 'submitted', event: 'e1' }];
+      return new Response(JSON.stringify(body), { status });
     }
     reads.push(`${url.pathname.replace('/api/v0/', '')}${url.searchParams.get('session') ? `?session=${url.searchParams.get('session')}` : ''}`);
     const wait = lag(url.pathname, url.searchParams);
@@ -54,7 +57,16 @@ function serve(svc: OpenService, lag: Lag) {
       const full = svc.event(e);
       for (const c of streams) c.enqueue(enc.encode(`data: ${JSON.stringify(full)}\n\n`));
     });
-  return { reads, writes, push };
+  // The stream drops, and is back: the session on screen is read again whole.
+  const reconnect = async () => {
+    await act(async () => streams.splice(0).forEach((c) => c.close()));
+    for (let i = 0; i < 10 && streams.length === 0; i++) {
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
+      await flush();
+    }
+    await push({ kind: 'on.removed', session: '' });
+  };
+  return { reads, writes, push, reconnect };
 }
 
 // What the conversation and the right panel show, in a few words.
@@ -105,8 +117,8 @@ async function drawings(c: HTMLElement, run: () => Promise<void>, turns = 60): P
 const row = (c: HTMLElement, id: string) => c.querySelector(`#sessions [data-session="${id}"]`);
 const pick = (c: HTMLElement, id: string) => click(row(c, id));
 
-async function open(svc = openService(), lag: Lag = () => 3, props: Partial<React.ComponentProps<typeof App>> = {}) {
-  const s = serve(svc, lag);
+async function open(svc = openService(), lag: Lag = () => 3, props: Partial<React.ComponentProps<typeof App>> = {}, answer?: Answer) {
+  const s = serve(svc, lag, answer);
   const app = await render(<App dataSource={new LiveDataSource({ baseUrl: BASE, token: 't' })} queue={new TurnsClient(BASE, 't')} {...props} />);
   const c = app.container;
   const seen = [says(c), ...(await drawings(c, async () => {}))];
@@ -159,7 +171,7 @@ const button = (c: ParentNode, name: string) => [...c.querySelectorAll('button')
 describe('a session is drawn once as it opens', () => {
   beforeEach(() => vi.stubGlobal('IntersectionObserver', NoneNear));
 
-  it('a fresh page: one loading line, then the session whole', async () => {
+  it('a fresh page: the conversation says it loads, then the session is drawn whole', async () => {
     const { seen } = await open();
     expect(seen).toEqual(['Loading', SHORT]);
   });
@@ -194,36 +206,26 @@ describe('a session is drawn once as it opens', () => {
     expect(seen[0]).toContain(`${LONG_ONE} | panel: SessionSession3000 turns`);
   });
 
-  it('a return: whole with the click, and the read after it draws nothing', async () => {
+  it('a return is an open like any other: one drawing, after its read', async () => {
     const { c, reads } = await open();
     await drawings(c, () => pick(c, 'old'));
     await drawings(c, () => pick(c, 'long'));
     reads.length = 0;
     await pick(c, 'short');
-    expect(says(c)).toBe(SHORT);
-    expect(await drawings(c, async () => {})).toEqual([]);
+    expect(says(c)).toBe(LONG_ONE);
+    expect(await drawings(c, async () => {})).toEqual([SHORT]);
     expect(reads).toContain('turns?session=short');
+    reads.length = 0;
     expect(await drawings(c, () => pick(c, 'old'))).toEqual([OLD]);
+    expect(reads).toContain('sessions/old/events');
   });
 
-  it('a return to one that has changed since is read first, never shown as it was', async () => {
+  it('a return to one that has changed since shows it as it is now', async () => {
     const { c, svc, push } = await open();
     await drawings(c, () => pick(c, 'long'));
     svc.turns.short.push({ ...svc.turns.short[2], id: 'short-4', number: 4, started_seq: 40 });
     await push({ kind: 'turn.ended', session: '', job_session: 'short', turn: 'short-4' });
     expect(await drawings(c, () => pick(c, 'short'))).toEqual([SHORT.replace('3 turns, 3', '4 turns, 4')]);
-  });
-
-  it('one that changes just as it is left is not kept as it was', async () => {
-    const { c, svc, push } = await open();
-    await drawings(c, () => pick(c, 'long'));
-    svc.turns.long.push({ ...svc.turns.long.at(-1)!, id: 'long-3001', number: 3001, started_seq: 30_010 });
-    // Its list is being read again when the kept one takes its place.
-    await push({ kind: 'turn.ended', session: '', job_session: 'long', turn: 'long-3001' });
-    await drawings(c, () => pick(c, 'short'));
-    const seen = await drawings(c, () => pick(c, 'long'));
-    expect(seen).toHaveLength(1);
-    expect(c.querySelector('#convo')!.textContent).toContain('Turn 3001');
   });
 
   it('fast clicks: only the last one picked is drawn', async () => {
@@ -236,6 +238,164 @@ describe('a session is drawn once as it opens', () => {
       await pick(c, 'busy');
     };
     expect(await drawings(c, fast)).toEqual([BUSY]);
+  });
+
+  it('fast clicks A, B, C, with the read of B ending last: C stays', async () => {
+    const g = gate(turnsOf('long'));
+    const { c } = await open(undefined, g.lag);
+    const fast = async () => {
+      await pick(c, 'old');
+      await pick(c, 'long');
+      await pick(c, 'busy');
+    };
+    expect(await drawings(c, fast)).toEqual([BUSY]);
+    expect(await drawings(c, g.letGo)).toEqual([]);
+    expect(marked(c)).toBe('busy');
+  });
+
+  // Reads that never answer, one at a time. The first drawing waits for them
+  // until the limit.
+  it.each(['agents', 'secrets', 'runners', 'ons', 'openapi.json', 'settings', 'turns'])('GET %s hanging: the session is drawn at the limit', async (path) => {
+    const g = gate((p, q) => p === `/api/v0/${path}` && !q.get('session'));
+    const { c, seen } = await open(undefined, g.lag);
+    expect(seen).toEqual(['Loading']);
+    expect(await drawings(c, () => pass(SLOW_OPEN_MS - 1))).toEqual([]);
+    const at = await drawings(c, () => pass(1));
+    expect(at).toEqual([expect.stringMatching(/^short \| 3 turns, 3 with text/)]);
+    // It holds back no other session after that.
+    expect(await drawings(c, () => pick(c, 'long'))).toEqual([expect.stringMatching(/^long \| 50 turns, 21 with text/)]);
+  });
+
+  it.each([
+    ['the archive note', 'old', 'sessions/old/events', /^old \| 2 turns, 2 with text/],
+    ['a queued message', 'busy', 'turns/busy-4', /^busy \| 3 turns, 3 with text/],
+  ])('%s hanging: the session is drawn at the limit', async (_what, id, path, drawn) => {
+    const g = gate((p, q) => p === `/api/v0/${path}` && (id !== 'old' || !q.get('turn')));
+    const { c } = await open(undefined, g.lag);
+    expect(await drawings(c, () => pick(c, id))).toEqual([]);
+    expect(await drawings(c, () => pass(SLOW_OPEN_MS - 1))).toEqual([]);
+    expect(await drawings(c, () => pass(1))).toEqual([expect.stringMatching(drawn)]);
+  });
+
+  it('text that comes after the limit: Loading, then the turns are drawn once, whole', async () => {
+    const g = gate((p) => p === '/api/v0/turns/long-3000');
+    const { c } = await open(undefined, g.lag);
+    expect(await drawings(c, () => pick(c, 'long'))).toEqual([]);
+    expect(await drawings(c, () => pass(SLOW_OPEN_MS))).toEqual(['Loading']);
+    expect(await drawings(c, g.letGo)).toEqual([LONG_ONE]);
+  });
+
+  it.each([
+    ['the text', 'turns/long-3000'],
+    ['the events', 'sessions/long/events'],
+  ])('%s of a turn hanging: Loading, then the session is drawn without it', async (_what, path) => {
+    const g = gate((p) => p === `/api/v0/${path}`);
+    const { c } = await open(undefined, g.lag);
+    expect(await drawings(c, () => pick(c, 'long'))).toEqual([]);
+    expect(await drawings(c, () => pass(TEXT_WAIT_MS - 1))).toEqual(['Loading']);
+    expect(await drawings(c, () => pass(1))).toEqual([expect.stringMatching(/^long \| 50 turns, 20 with text/)]);
+  });
+
+  it('text that comes after the turns were drawn without it joins them', async () => {
+    const g = gate((p) => p === '/api/v0/turns/long-3000');
+    const { c } = await open(undefined, g.lag);
+    await drawings(c, () => pick(c, 'long'));
+    await drawings(c, () => pass(TEXT_WAIT_MS));
+    expect(c.textContent).not.toContain('reply long-3000');
+    await drawings(c, g.letGo);
+    expect(c.querySelector('#convo')!.textContent).toContain('reply long-3000');
+  });
+
+  it('turns that come after the limit: Loading, then drawn, whatever else still hangs', async () => {
+    const g = gate(turnsOf('old'));
+    const never = new Promise<void>(() => {});
+    const { c } = await open(undefined, (p, q) => (p === '/api/v0/sessions/old/events' && !q.get('turn') ? never : g.lag(p, q)));
+    expect(await drawings(c, () => pick(c, 'old'))).toEqual([]);
+    expect(await drawings(c, () => pass(SLOW_OPEN_MS))).toEqual(['Loading']);
+    expect(await drawings(c, g.letGo)).toEqual([OLD.replace(' | archive note', '')]);
+  });
+
+  it('a new command on another session holds nothing up', async () => {
+    const svc = openService();
+    const get = svc.get;
+    let asked = false;
+    svc.get = (p, q) => (asked && p === '/api/v0/ons' ? [200, { ons: [{ id: 'on_1', event: 'turn.ended', turn: 'c_1', session: 'old' }] }] : get(p, q));
+    const never = new Promise<void>(() => {});
+    const g = gate(turnsOf('long'));
+    const { c, push, reads } = await open(svc, (p, q) => (p === '/api/v0/commands/c_1' ? never : g.lag(p, q)));
+    asked = true;
+    const seen = await drawings(c, async () => {
+      await pick(c, 'long');
+      await push({ kind: 'on.registered', session: 'old' });
+      await pass(SLOW_OPEN_MS - 1);
+      await g.letGo();
+    });
+    expect(reads).toContain('commands/c_1');
+    expect(seen).toEqual([LONG_ONE]);
+  });
+
+  it('the session on screen being read again does not cut short the wait for the next', async () => {
+    const g = gate(turnsOf('long'));
+    let hold = false;
+    const never = new Promise<void>(() => {});
+    const { c, reads, reconnect } = await open(undefined, (p, q) => (hold && turnsOf('short')(p, q) ? never : g.lag(p, q)));
+    await pass(SLOW_OPEN_MS);
+    hold = true;
+    reads.length = 0;
+    await reconnect();
+    expect(reads).toContain('turns?session=short');
+    await pass(SLOW_OPEN_MS);
+    expect(await drawings(c, () => pick(c, 'long'))).toEqual([]);
+    expect(await drawings(c, g.letGo)).toEqual([LONG_ONE]);
+  });
+
+  it('the picked session leaves the list while it opens: the one on screen stays', async () => {
+    const g = gate(turnsOf('long'));
+    const { c, svc, push } = await open(undefined, g.lag);
+    await drawings(c, () => pick(c, 'old'));
+    const seen = await drawings(c, async () => {
+      await pick(c, 'long');
+      delete svc.turns.long;
+      await push({ kind: 'session.renamed', session: 'short' });
+    });
+    expect(seen).toEqual([]);
+    expect(marked(c)).toBe('old');
+    expect(await drawings(c, () => pass(SLOW_OPEN_MS * 2))).toEqual([]);
+  });
+
+  it('a click back leaves the open panel and its turn as they are', async () => {
+    const g = gate(turnsOf('long'));
+    const { c } = await open(undefined, g.lag);
+    await click(c.querySelectorAll('#convo .tb')[1]);
+    await flushTurns(20);
+    const panel = () => c.querySelector('.panel-slot')!.outerHTML;
+    const before = panel();
+    expect(before).toContain('Turn 2 of 3');
+    const seen = await drawings(c, async () => {
+      await pick(c, 'long');
+      await pick(c, 'short');
+    });
+    expect(seen).toEqual([]);
+    expect(panel()).toBe(before);
+  });
+
+  it('the apply panel of a copy closes with its session', async () => {
+    const svc = openService();
+    const get = svc.get;
+    svc.get = (p, q) => {
+      const [status, body] = get(p, q);
+      if (p !== '/api/v0/sessions') return [status, body];
+      const list = body as { sessions: { id: string }[] };
+      return [status, { ...list, sessions: list.sessions.map((s) => (s.id === 'long' ? { ...s, workspace: undefined, sandbox: undefined, mode: undefined, folder: undefined, folder_ref: undefined } : s)) }];
+    };
+    const { c } = await open(svc);
+    await click(c.querySelector('#convo .ab-review'));
+    await flushTurns(20);
+    expect(button(c.querySelector('.panel-slot')!, 'Apply')).toBeTruthy();
+    expect(await drawings(c, () => pick(c, 'long'))).toEqual([expect.stringMatching(/^long \| 50 turns, 21 with text \| agent Builder ! \| Send \| panel: SessionSession3000 turns/)]);
+    // Back on the copy, it does not open again by itself.
+    await drawings(c, () => pick(c, 'short'));
+    expect(button(c.querySelector('.panel-slot')!, 'Apply')).toBeUndefined();
   });
 
   it('a click back on the session still on screen keeps it, and draws nothing', async () => {
@@ -263,7 +423,7 @@ describe('a session is drawn once as it opens', () => {
     expect(c.querySelector('#c-reply')!.childElementCount).toBe(lines);
   });
 
-  it('every read of the session starts with the click, none after its turns', async () => {
+  it('its queued message and its preview are read with the click, not after its turns', async () => {
     const g = gate(turnsOf('busy'));
     const { c, reads } = await open(undefined, g.lag);
     reads.length = 0;
@@ -305,11 +465,65 @@ describe('a session is drawn once as it opens', () => {
     const setup = { draft: 'd1', req: { agent: 'a_builder', folder: '/w/app' } };
     const { c } = await open(undefined, undefined, { restored: [{ id: 'u1', title: 'a new session', text: 'hello', setup }] });
     expect(c.querySelector('#c-head')!.textContent).toContain('New session');
-    const seen = await drawings(c, async () => {
-      await pick(c, 'long');
-      expect(marked(c)).toBe('long');
-    });
-    expect(seen).toEqual([LONG_ONE]);
+    await pick(c, 'long');
+    expect(marked(c)).toBe('long');
+    expect(c.querySelector('#c-head')!.textContent).toContain('New session');
+    expect(await drawings(c, async () => {})).toEqual([LONG_ONE]);
+  });
+
+  it('a draft being left cannot send', async () => {
+    const setup = { draft: 'd1', req: { agent: 'a_builder', folder: '/w/app' } };
+    const g = gate(turnsOf('long'));
+    const { c, writes } = await open(undefined, g.lag, { restored: [{ id: 'u1', title: 'a new session', text: 'hello', setup }] });
+    expect(button(c.querySelector('#convo')!, 'Send')!.disabled).toBe(false);
+    await pick(c, 'long');
+    expect((c.querySelector('#input') as HTMLTextAreaElement).disabled).toBe(true);
+    expect(button(c.querySelector('#convo')!, 'Send')!.disabled).toBe(true);
+    await act(async () => void c.querySelector('#c-reply form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    await drawings(c, g.letGo);
+    expect(writes).toEqual([]);
+    expect(says(c)).toBe(LONG_ONE);
+  });
+
+  it('a new session whose first read fails says why, and keeps what was typed', async () => {
+    const setup = { draft: 'd1', req: { agent: 'a_builder', folder: '/w/app' } };
+    const svc = openService();
+    const get = svc.get;
+    let down = true;
+    svc.get = (p, q) => (down && turnsOf('fresh')(p, q) ? [500, { error: 'the store is busy' }] : get(p, q));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const answer: Answer = (p) => [p === 'sessions' ? 201 : 202, { session: 'fresh', turn: 'fresh-1', state: 'working' }];
+    const { c, push } = await open(svc, undefined, { restored: [{ id: 'u1', title: 'a new session', text: 'hello', setup }] }, answer);
+    await act(async () => void c.querySelector('#c-reply form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    await flushTurns(5);
+    await type(c.querySelector('#input'), 'typed after');
+    svc.turns.fresh = [{ ...svc.turns.short[0], id: 'fresh-1', session: 'fresh' }];
+    svc.unapplied.fresh = 0;
+    await drawings(c, () => push({ kind: 'session.registered', session: 'fresh' }));
+    expect(c.querySelector('#convo .form-error')?.textContent).toContain('the store is busy');
+    down = false;
+    await drawings(c, () => click(c.querySelector('#convo .form-error button')));
+    expect((c.querySelector('#convo') as HTMLElement).dataset.session).toBe('fresh');
+    expect((c.querySelector('#input') as HTMLTextAreaElement).value).toBe('typed after');
+  });
+
+  it('a reload of the session on screen keeps the turns already read in the panel', async () => {
+    let hold = false;
+    const never = new Promise<void>(() => {});
+    const { c, reads, reconnect } = await open(undefined, (_p, q) => (hold && q.get('turn') === 'short-2' ? never : 3));
+    const show = async (n: number) => {
+      await click(c.querySelectorAll('#convo .tb')[n - 1]);
+      await flushTurns(20);
+      return c.querySelector('.panel-slot #right')!.textContent;
+    };
+    const two = await show(2);
+    await show(3);
+    hold = true;
+    reads.length = 0;
+    await reconnect();
+    await flushTurns(20);
+    expect(reads).toContain('turns?session=short');
+    expect(await show(2)).toBe(two);
   });
 });
 
@@ -356,6 +570,54 @@ describe('while the session on screen stays, what the person does is for that on
     await click(c.querySelector('#convo .pend-cancel'));
     await drawn(c, letGo);
     expect(writes.map((w) => w.trim())).toEqual(['POST turns/busy-3/stop', 'POST turns/busy-4/stop']);
+  });
+
+  const editQueued = async (typed = '') => {
+    let stopped: () => void = () => {};
+    const stop = new Promise<undefined>((done) => (stopped = () => done(undefined)));
+    const { c } = await open(undefined, undefined, {}, (p) => (p.endsWith('/stop') ? stop : undefined));
+    await drawings(c, () => pick(c, 'busy'));
+    if (typed) await type(c.querySelector('#input'), typed);
+    await click(c.querySelector('#convo .pend-edit'));
+    await drawings(c, () => pick(c, 'long'));
+    return { c, stopped: () => act(async () => stopped()) };
+  };
+  const box = (c: HTMLElement) => (c.querySelector('#input') as HTMLTextAreaElement).value;
+
+  it('Edit on a queued message whose Stop answers after the switch: its text is in its own box', async () => {
+    const { c, stopped } = await editQueued('half typed');
+    await stopped();
+    await flushTurns(10);
+    expect(box(c)).toBe('');
+    await drawings(c, () => pick(c, 'busy'));
+    expect(box(c)).toBe('half typed\nmessage busy-4');
+  });
+
+  it('the same, with its session on screen again when Stop answers', async () => {
+    const { c, stopped } = await editQueued();
+    await drawings(c, () => pick(c, 'busy'));
+    expect(box(c)).toBe('');
+    await stopped();
+    await flushTurns(10);
+    expect(box(c)).toBe('message busy-4');
+  });
+
+  it('a turn that ends in the picked session does not free its Apply', async () => {
+    const g = gate(turnsOf('long'));
+    const { c, push } = await open(undefined, g.lag, {}, () => [409, { error: 'the turn is not ready' }]);
+    await click(c.querySelector('#convo .ab-review'));
+    await flushTurns(20);
+    const apply = () => button(c.querySelector('.panel-slot')!, 'Apply')!;
+    await click(apply());
+    await flushTurns(5);
+    expect(apply().disabled).toBe(true);
+    await pick(c, 'long');
+    await push({ kind: 'turn.ended', session: '', job_session: 'long', turn: 'long-3000' });
+    await flushTurns(10);
+    expect(apply().disabled).toBe(true);
+    await push({ kind: 'turn.ended', session: '', job_session: 'short', turn: 'short-3' });
+    await flushTurns(10);
+    expect(apply().disabled).toBe(false);
   });
 
   it('Apply applies its copy', async () => {

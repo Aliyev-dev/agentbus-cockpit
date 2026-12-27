@@ -157,6 +157,8 @@ interface ConvoColumnProps {
   // What stands over the message box: the texts on offer.
   offers?: React.ReactNode;
   onDraftChange?: (sessionId: string, text: string) => void;
+  // Text that goes back in the box of a session that has left the screen.
+  onTextBack?: (sessionId: string, text: string) => void;
   // The sessions this session asked (ask_agent, review_turn, run_command)
   // that are still under way (data/tree.ts runningAsks): one level only. Each
   // is one line in Waiting on, above the message box, gone when its work
@@ -1018,6 +1020,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   again: keptAgain,
   offers,
   onDraftChange,
+  onTextBack,
   agents,
   agentStatus,
   defaultAgent,
@@ -1609,6 +1612,12 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // starts. Cancel drops it; Edit then puts its text back in the box, to
   // send again as a new turn. A turn that started first is
   // not stopped: its message stays, and says so.
+  // The column has left the screen: what comes back goes to the session's box.
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => void (left.current = true);
+  }, []);
   const withdraw = async (p: Pending, how: 'cancel' | 'edit') => {
     if (!onCancelQueued || !p.turn || p.cancelling) return;
     if (how === 'edit' && p.promptLoading) return;
@@ -1628,6 +1637,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       else setPending((list) => list.filter((x) => x.key !== p.key));
       if (how === 'edit') {
         const text = editText(p);
+        if (left.current) return onTextBack?.(session.id, text);
         setDraft((d) => (d.trim() === '' ? text : `${d}\n${text}`));
         inputRef.current?.focus();
       }

@@ -40,8 +40,8 @@ export interface CommandsView {
   all: ApiCommand[];
   // The commands a session asked for.
   ofSession(session: string): ApiCommand[];
-  // A command an on names has not been asked for once yet.
-  reading: boolean;
+  // Whether a command a session's ons name has not been asked for once yet.
+  reading(session: string): boolean;
   // Stops one; read again at once.
   stop?(id: string): Promise<'stopping' | 'not-running'>;
 }
@@ -125,9 +125,9 @@ export function useCommands(src: QueueSource | undefined, ons: ApiOn[] | null | 
   return useMemo(() => {
     if (!can) return undefined;
     const all = [...byId.values()].sort((a, b) => compareApiTime(a.created, b.created));
-    const reading = ids.split(',').some((id) => id !== '' && !asked.current.has(id));
+    const reading = (s: string) => commandIds(ons?.filter((on) => on.session === s)).some((id) => !asked.current.has(id));
     return { all, reading, ofSession: (s) => all.filter((c) => c.session === s), stop: src?.stopCommand ? stop : undefined };
-  }, [can, byId, stop, src, ids]);
+  }, [can, byId, stop, src, ons]);
 }
 
 // A command line on one line, cut to max characters, for a label; the whole

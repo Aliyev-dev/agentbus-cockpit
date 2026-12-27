@@ -77,6 +77,7 @@ describe('selection levels', () => {
     await flush();
     const agent = q('.sess-kvs [title^="Claude Code: the tool"]');
     expect(agent?.textContent).toBe('Claude Code · haiku');
+    r.unmount();
   });
 
   it('starts with the panel closed and nothing marked; a click on a turn opens it there', async () => {
@@ -651,6 +652,8 @@ describe('the turn panel keeps its open row across levels', () => {
 });
 
 describe('failed calls and hidden details', () => {
+  afterEach(() => vi.useRealTimers());
+
   // A stream cut off mid-reply: status 200, a stop reason, and an error.
   function cutEvents() {
     return [
@@ -685,6 +688,9 @@ describe('failed calls and hidden details', () => {
   });
 
   it('a call clicked in A while B loads acts on A; B still opens on its session panel', async () => {
+    // The clock is the test's: A does not give way to the loading line, however
+    // slow the run.
+    vi.useFakeTimers();
     const both = [...events(), ...events().map((e) => ({ ...e, id: `b-${e.id}`, seq: (e.seq ?? 0) + 100, session: 'bee' }))];
     const replay = new ReplayDataSource(jsonl(both));
     let release: () => void = () => {};
