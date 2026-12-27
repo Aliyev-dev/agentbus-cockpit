@@ -85,21 +85,22 @@ const WeekCost: React.FC<{ row?: CostRow }> = ({ row }) =>
 // LinesField is the one editor of a key's lines: their JSON, and under it what
 // they come to in words, or why they are no lines yet. The API keys page, the New
 // API key form and the agent form all type lines here; each saves them its way.
-// bare: the field around it has the label.
-export const LinesField: React.FC<{ text: string; onText: (text: string) => void; optional?: boolean; bare?: boolean; more?: string; disabled?: boolean }> = ({
+// bare: the field around it has the label. help: what lines are, on hover over
+// the label.
+export const LinesField: React.FC<{ text: string; onText: (text: string) => void; optional?: boolean; bare?: boolean; help?: string; disabled?: boolean }> = ({
   text,
   onText,
   optional,
   bare,
-  more,
+  help,
   disabled,
 }) => {
   const read = writtenPolicy(text);
   return (
     <label>
-      {!bare && <FieldLabel name="Its own lines" optional={optional} />}
-      <textarea name="lines" rows={7} aria-label={bare ? 'Its own lines' : undefined} value={text} onChange={(e) => onText(e.target.value)} spellCheck={false} disabled={disabled} />
-      <span className="nd-note">{'why' in read ? read.why : [...policyWords(read.policy), more].filter(Boolean).join(' ')}</span>
+      {!bare && <FieldLabel name="Its own lines" optional={optional} help={help} />}
+      <textarea name="lines" rows={7} aria-label={bare ? 'Its own lines' : undefined} aria-description={help} placeholder="Its lines, as JSON" value={text} onChange={(e) => onText(e.target.value)} spellCheck={false} disabled={disabled} />
+      <span className="nd-note">{'why' in read ? read.why : policyWords(read.policy).join(' ')}</span>
     </label>
   );
 };
@@ -614,7 +615,7 @@ export const NewKeyDialog: React.FC<{ api: ApiKeysApi; onSent: () => void; onClo
     <Dialog title="New API key" onClose={leave} busy={waiting} onSubmit={submit} className="agent-form key-new">
       <label>
         <FieldLabel name="Name" />
-        <input type="text" name="key-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="deploy script" maxLength={64} autoComplete="off" autoFocus disabled={busy} />
+        <input type="text" name="key-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="What uses it, such as a deploy script" maxLength={64} autoComplete="off" autoFocus disabled={busy} />
       </label>
       <div className="nd-field key-inherits">
         <FieldLabel name="It inherits" />
@@ -627,10 +628,10 @@ export const NewKeyDialog: React.FC<{ api: ApiKeysApi; onSent: () => void; onClo
         )}
       </div>
       {withLines ? (
-        <LinesField text={text} onText={setText} optional more="Lines only take away: allow keeps only what it names, an empty allow keeps nothing, and forbid wins." disabled={busy} />
+        <LinesField text={text} onText={setText} optional help="Lines only take away: allow keeps only what it names, an empty allow keeps nothing, and forbid wins." disabled={busy} />
       ) : (
         <div className="nd-field">
-          <Button kind="link" className="key-add-lines" onClick={() => setWithLines(true)} disabled={busy}>
+          <Button kind="link" className="key-add-lines" title="Lines take away some of what it inherits." onClick={() => setWithLines(true)} disabled={busy}>
             Add lines
           </Button>
         </div>
@@ -743,7 +744,7 @@ export const AgentKey: React.FC<{
   const policy = 'policy' in lines ? lines.policy : null;
   const switches = hasSwitches(policy ?? lines.under);
   const also = policy ? alsoMayNot(policy) : '';
-  const help = `What its key allows, in AgentBus and through integrations. Never more than ${at.above ? `${at.above}, ` : ''}the key above it. Lines shows the same as JSON.`;
+  const help = `What its key allows, in AgentBus and through integrations. Never more than ${at.above ? `${at.above}, ` : ''}the key above it.`;
   return (
     <div className="nd-field agent-key">
       <div className="ad-role-row">
@@ -756,8 +757,8 @@ export const AgentKey: React.FC<{
             dataKey="view"
             value={view}
             options={[
-              { value: 'switches', label: 'Switches' },
-              { value: 'lines', label: 'Lines' },
+              { value: 'switches', label: 'Switches', title: 'One switch for each thing it may do.' },
+              { value: 'lines', label: 'Lines', title: 'The same as JSON.' },
             ]}
             onChange={setView}
           />

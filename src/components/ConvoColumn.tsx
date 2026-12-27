@@ -26,6 +26,7 @@ import { AGENTBUS, Notice as AgentBusNotice, noticeAgent, noticeOf, noticeTitle 
 import { commandResult, deliveredResult, isCommandResult, isReplyCard } from '../data/replies';
 import { ArchiveRead } from '../data/lifecycle';
 import { ArchivedNote } from './ArchivedNote';
+import { agentTip } from './AgentsDialog';
 import { ConfirmDialog } from './Dialog';
 import { KeyLinks, Notice } from './Notice';
 import { NO_FOLDER, PRODUCT, SESSION, SESSIONS, STATE } from '../words';
@@ -744,6 +745,7 @@ const TurnBlock = React.memo(function TurnBlock({
   // breaks between facts and between the parts of the agent's name,
   // never inside one.
   const head = turnHeadFacts(turnAgentName(turn, agents), model);
+  const ranBy = agents?.find((a) => a.id === (turn.agentId ?? turn.agent));
   // The running turn's Stop, the same control as a Waiting on row's. It is
   // never beside Send: a second click after a steer lands on Send's spot,
   // which can never stop the turn. A click on it does not open the turn.
@@ -754,7 +756,7 @@ const TurnBlock = React.memo(function TurnBlock({
   ) : null;
   const facts = [
     head.agent.length > 0 ? (
-      <i className="tb-agent">
+      <i className="tb-agent" title={ranBy && agentTip(ranBy)}>
         {head.agent.map((part, i) => (
           <React.Fragment key={i}>
             {i > 0 && <><span className="sep"> ·</span>{' '}</>}
@@ -763,7 +765,7 @@ const TurnBlock = React.memo(function TurnBlock({
         ))}
       </i>
     ) : null,
-    head.model ? <i className="tb-model">{head.model}</i> : null,
+    head.model ? <i className="tb-model" title="The model this turn ran on">{head.model}</i> : null,
     calls !== undefined ? <i className="tb-calls">{calls} {calls === 1 ? 'model call' : 'model calls'}</i> : null,
   ].filter((x): x is React.ReactElement => x !== null);
 
@@ -1901,7 +1903,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             {/* The session's one agent, and for a thread another agent asked
                 for, a link to the thread that asked. */}
             {ownAgent !== '' && (
-              <span className="c-agent" data-agent={ownAgent}>
+              <span className="c-agent" data-agent={ownAgent} title={ownSaved && agentTip(ownSaved)}>
                 {agentStatus && ownSaved && agentStatus(ownSaved)}
                 <span className="c-agent-name">{agentNameOf(ownAgent, agents)}</span>
               </span>

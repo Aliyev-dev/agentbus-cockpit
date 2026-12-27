@@ -1916,7 +1916,7 @@ describe('Agents', () => {
     const r = await mount(svc);
     await click(r.container.querySelector('#agents button.add-agent'));
     await settle();
-    expect(fieldNames()).toEqual(['From', 'Name', 'Access', 'Model (optional)', 'Description (optional)', 'Mode', 'Setup']);
+    expect(fieldNames()).toEqual(['From', 'Name', 'Access', 'Model (optional)', 'Description (optional)', 'Setup']);
     const form = r.container.querySelector('.agent-form')!;
     // A harness or an access the service marks not available is left out, not shown disabled.
     expect((await optionsOf(form, 'from')).map((o) => o[0])).not.toContain('harness:opencode');

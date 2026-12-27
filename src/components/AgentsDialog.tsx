@@ -4,7 +4,7 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { Button, Combo, ComboChoice, FieldLabel, Option, Seg, Select, Switch } from "./Controls";
 import { Dialog, DialogActions, DialogBody } from "./Dialog";
 import { KeyLinks, Loading, Notice, WithCode } from "./Notice";
-import { accessLabel, AGENT_HELP, harnessName, KEPT, PRODUCT } from "../words";
+import { accessHelp, accessLabel, AGENT_HELP, harnessName, KEPT, PRODUCT } from "../words";
 import { agentMode, DEFAULT_AGENT_MODE, MODE_WORD } from "../data/agentMode";
 import { agentHome, DEFAULT_AGENT_HOME, HOME_WORD } from "../data/agentHome";
 import { AccessOption, AgentFields, AgentHome, Harness, ModelList, modeOf, RunnerInfo, SavedAgent, SecretStatus, WorkspaceMode } from "../types";
@@ -21,11 +21,11 @@ import { readRoleFile } from "../data/roleFile";
 // choice above what depends on it, and what it reveals right under it, so a choice
 // never changes what is above it. From (a harness, or a package; on edit Harness),
 // Name (it follows From until the person types one), Access (only what that harness
-// offers) with what is wrong with it, Model, Description, Mode (data/agentMode.ts)
-// and whether it runs with no box, what its key may, and Setup (data/agentHome.ts;
-// set on create, a fact on edit). Only what works is offered: a harness or an access
-// the service marks not available is left out. A field's help is on hover over its
-// label (words.ts AGENT_HELP). The agents themselves are listed in the left column
+// offers) with what is wrong with it, Model, Description, Setup and what its key
+// may. Setup holds the mode (data/agentMode.ts), whether it runs in a box, and its
+// home (data/agentHome.ts; set on create, a fact on edit). Only what works is offered: a harness or an access
+// the service marks not available is left out. Its help follows the one rule
+// of PRINCIPLES (words.ts AGENT_HELP). The agents themselves are listed in the left column
 // (AgentsColumn), which edits and removes them.
 
 interface AgentsDialogProps {
@@ -86,6 +86,21 @@ export function agentLine(a: SavedAgent, harnesses?: Harness[]): string {
   const h = harnesses?.find((x) => x.name === a.harness);
   // A part with no value is left out, never shown as "undefined".
   return [harnessName(a.harness, h?.label), a.model || "default model", accessText(a)].filter((x) => !!x).join(" · ");
+}
+
+// agentTip is what each part of an agent's line is, on hover over the line, one
+// part to a row. The line may be the agent's own name, which is often made of the
+// same parts ("Claude Code · opus · Subscription"); any other name is said first.
+export function agentTip(a: SavedAgent, harnesses?: Harness[], line = a.name): string {
+  const tool = harnessName(a.harness, harnesses?.find((x) => x.name === a.harness)?.label);
+  const access = accessText(a);
+  const parts = [tool, a.model, access, ...access.split(" · "), "default model"];
+  return [
+    !line.split(" · ").every((x) => parts.includes(x)) && `${line}: the agent`,
+    `${tool}: the tool that runs it`,
+    a.model ? `${a.model}: its model` : `default model: ${tool} picks it`,
+    access && a.access !== "none" && `${access}: ${accessHelp(a.access)}`,
+  ].filter(Boolean).join("\n");
 }
 
 interface FormState {
@@ -643,10 +658,10 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const showHarness = !!madeFrom || (!!pkg && !readingPkg && !fixesHarness && (takes === undefined || underFrom.length > 1));
   const harnessSeg = form && (
     <div className="under">
-      <FieldLabel name="Harness" help={AGENT_HELP.harness} />
+      <FieldLabel name="Harness" />
       <Seg
         label="Harness"
-        help={AGENT_HELP.harness}
+        title={AGENT_HELP.harness}
         dataKey="harness"
         value={form.harness}
         options={(pkg ? underFrom : offeredHarnesses).map((h) => ({
@@ -661,7 +676,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   );
   // From of an agent on edit picks its harness alone.
   const fromLabel = editing && !madeFrom ? "Harness" : "From";
-  const fromHelp = editing ? (madeFrom ? undefined : AGENT_HELP.harness) : AGENT_HELP.from;
+  // The harness is clear from its name; what From offers is not.
+  const fromHelp = editing ? undefined : AGENT_HELP.from;
   // Access, and what is wrong with it. One access is no choice, so only a fault shows.
   const offers = accessesOf(harness).filter((x) => !x.disabled || x.kind === form?.access);
   const signIn = form && usesOwnLogin(access) ? signInFault(form.harness, hName, machines) : null;
@@ -711,6 +727,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                       name="from"
                       label={fromLabel}
                       help={fromHelp}
+                      title={editing ? AGENT_HELP.harness : undefined}
                       value={packages.reading !== null ? `package:${packages.reading}` : pkg ? `package:${pkg.package}` : `harness:${form.harness}`}
                       disabled={busy || roleBusy}
                       onChange={pickFrom}
@@ -723,7 +740,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   {showHarness && harnessSeg}
                 </div>
                 <label>
-                  <FieldLabel name="Name" help={AGENT_HELP.name} />
+                  <FieldLabel name="Name" help={editing ? undefined : AGENT_HELP.nameFrom} />
                   <input
                     name="name"
                     type="text"
@@ -731,7 +748,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     onChange={(e) => update({ name: e.target.value, named: true })}
                     // A name From gave is there to type over.
                     onFocus={(e) => !form.named && e.currentTarget.select()}
-                    aria-description={AGENT_HELP.name}
+                    aria-description={editing ? AGENT_HELP.name : `${AGENT_HELP.name} ${AGENT_HELP.nameFrom}`}
                     placeholder="A short name"
                     spellCheck={false}
                     autoComplete="off"
@@ -741,7 +758,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   <div className="nd-field ad-access" ref={accessRef}>
                     {offers.length > 1 && (
                       <>
-                        <FieldLabel name="Access" help={AGENT_HELP.access} />
+                        <FieldLabel name="Access" />
                         <Seg
                           label="Access"
                           help={AGENT_HELP.access}
@@ -752,6 +769,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                             // One label per access kind, the same for every harness.
                             label: accessLabel(x.kind, x.label),
                             disabled: !!x.disabled,
+                            title: `It ${accessHelp(x.kind)}.`,
                           }))}
                           onChange={(v) => move({ access: v })}
                         />
@@ -796,7 +814,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                 )}
                 <div className="nd-field">
                   <label>
-                    <FieldLabel name="Model" optional={!needsModel} help={AGENT_HELP.model} />
+                    <FieldLabel name="Model" optional={!needsModel} />
                     {access?.any_model ? (
                       <Combo
                         name="model"
@@ -814,7 +832,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                       <Select
                         name="model"
                         label="Model"
-                        help={AGENT_HELP.model}
+                        title={AGENT_HELP.modelOf}
                         value={form.model}
                         onChange={(v) => setOwn({ model: v })}
                         options={[
@@ -879,20 +897,23 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   {roleBusy && <span className="nd-note">Reading…</span>}
                   {roleError && <Notice kind="error" role="alert">{roleError}</Notice>}
                 </div>
-                <div className="nd-field">
-                  <FieldLabel name="Mode" help={AGENT_HELP.mode} />
-                  <Seg
-                    label="Mode"
-                    help={AGENT_HELP.mode}
-                    dataKey="mode"
-                    value={form.mode}
-                    options={(["direct", "copy"] as const).map((m) => ({ value: m, label: MODE_WORD[m] }))}
-                    onChange={(v) => setOwn({ mode: v as WorkspaceMode })}
-                  />
+                <div className="nd-field ad-setup" role="group" aria-label="Setup">
+                  <FieldLabel name="Setup" />
+                  <div className="under">
+                    <FieldLabel name="Mode" />
+                    <Seg
+                      label="Mode"
+                      help={AGENT_HELP.mode}
+                      dataKey="mode"
+                      value={form.mode}
+                      options={(["direct", "copy"] as const).map((m) => ({ value: m, label: MODE_WORD[m], title: AGENT_HELP.modes[m] }))}
+                      onChange={(v) => setOwn({ mode: v as WorkspaceMode })}
+                    />
+                  </div>
                   {/* In a copy the box always stays, so there is only an ask to take back. */}
                   {(form.mode === "direct" || form.noBox) && (
                     <div className="may-row box-row">
-                      <Switch name="box" label="Runs with no box" title={AGENT_HELP.box} on={form.noBox} onChange={(v) => update({ noBox: v, lines: pressBox(form.lines, v) })} />
+                      <Switch name="box" label="Runs in a box" title={AGENT_HELP.box} on={!form.noBox} onChange={(v) => update({ noBox: !v, lines: pressBox(form.lines, !v) })} />
                     </div>
                   )}
                   {boxless(form) && (
@@ -900,6 +921,21 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                       With no box, its commands can write outside your folder.
                     </Notice>
                   )}
+                  <div className="under">
+                    <FieldLabel name="Home" help={AGENT_HELP.homeFixed} />
+                    {editing ? (
+                      <span className="ad-fixed" title={AGENT_HELP.homes[form.home]}>{HOME_WORD[form.home]}</span>
+                    ) : (
+                      <Seg
+                        label="Home"
+                        help={AGENT_HELP.home}
+                        dataKey="home"
+                        value={form.home}
+                        options={(["person", "agent"] as const).map((h) => ({ value: h, label: HOME_WORD[h], title: AGENT_HELP.homes[h] }))}
+                        onChange={(v) => update({ home: v as AgentHome })}
+                      />
+                    )}
+                  </div>
                 </div>
                 {keys && (!editing || edit?.key_id) && (
                   <AgentKey
@@ -912,21 +948,6 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   />
                 )}
                 {!keyMoved && typedOver}
-                <div className="nd-field">
-                  <FieldLabel name="Setup" help={AGENT_HELP.setup} />
-                  {editing ? (
-                    <span className="ad-fixed">{HOME_WORD[form.home]}</span>
-                  ) : (
-                    <Seg
-                      label="Setup"
-                      help={AGENT_HELP.setup}
-                      dataKey="home"
-                      value={form.home}
-                      options={(["person", "agent"] as const).map((h) => ({ value: h, label: HOME_WORD[h] }))}
-                      onChange={(v) => update({ home: v as AgentHome })}
-                    />
-                  )}
-                </div>
               </fieldset>
             </DialogBody>
             <div className="nd-foot">

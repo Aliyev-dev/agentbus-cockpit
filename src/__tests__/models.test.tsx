@@ -233,7 +233,7 @@ describe('The agent form choices', () => {
     await choose(container, 'from', 'harness:codex');
     await flush();
     expect(selectIn(container, 'from')!.value).toBe('harness:codex');
-    const fields = [...container.querySelectorAll('.ad-set :is(label, .nd-field)')].filter((f) => f.querySelector('.nd-seg'));
+    const fields = [...container.querySelectorAll('.ad-set :is(label, .nd-field, .under)')].filter((f) => f.querySelector('.nd-seg'));
     expect(fields.length).toBeGreaterThan(1);
     for (const f of fields) {
       await click(f.querySelector(':scope > span'));

@@ -5,7 +5,7 @@ import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn, AgentsPage } from './components/AgentsColumn';
 import type { FootProps } from './components/ColumnFoot';
 import { agentNameOf, authorHarnesses, ConvoColumn, messageKey, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
-import { AgentDraft, AgentSaved, AgentsDialog, saysMore } from './components/AgentsDialog';
+import { AgentDraft, AgentSaved, AgentsDialog, agentTip, saysMore } from './components/AgentsDialog';
 import { AppsPage, AppsApi } from './components/AppsPage';
 import { MachinesPage } from './components/MachinesPage';
 import { MapPage } from './components/MapPage';
@@ -497,6 +497,11 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const readSubsRef = useRef<(() => void) | undefined>(undefined);
   // An agent's name for a screen: a saved agent's, else its harness's.
   const nameOf = (id?: string) => (id ? agentNameOf(id, savedAgents) : undefined);
+  // What each part of a saved agent's line is, on hover over its name.
+  const tipOf = (id?: string) => {
+    const saved = savedAgents?.find((a) => a.id === id);
+    return saved && agentTip(saved);
+  };
   // An archived session is hidden by default, shown with "Show archived".
   const [showArchived, setShowArchived] = useState(false);
   // What was said of an archive and is not in the list yet (data/lifecycle.ts),
@@ -2581,6 +2586,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         sessionCostUsd={sessionView?.cost_usd}
         sessionCostComplete={sessionView?.cost_complete}
         agentName={nameOf(sessionView?.agent)}
+        agentTip={tipOf(sessionView?.agent)}
         callId={selectedCallId}
         onLevel={(l) => (l === 'session' ? selectSessionLevel() : setLevel(l))}
         onSelectTurn={selectTurnLevel}

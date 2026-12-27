@@ -154,11 +154,12 @@ describe("what a save did to an agent's key", () => {
 describe('running with no box', () => {
   const box = (c: HTMLElement) => c.querySelector('[name="box"]')!;
 
-  it('is off for a new agent, which then names no box; turned on, it is asked for', async () => {
+  it('is asked for by turning the box off; on, as for a new agent, names no box', async () => {
     const s = service();
     const c = await open('/agents');
     await click(c.querySelector('.add-agent'));
-    expect(box(c).getAttribute('aria-checked')).toBe('false');
+    expect(box(c).textContent).toBe('Runs in a box');
+    expect(box(c).getAttribute('aria-checked')).toBe('true');
     await submit(c);
     await click(c.querySelector('.add-agent'));
     await click(box(c));
@@ -173,7 +174,7 @@ describe('running with no box', () => {
     let c = await open('/agents');
     expect(c.querySelector('[data-agent="a_b"]')!.textContent).toContain('Direct, no box');
     await click(c.querySelector('[data-agent="a_b"] .act-edit'));
-    expect(box(c).getAttribute('aria-checked')).toBe('true');
+    expect(box(c).getAttribute('aria-checked')).toBe('false');
     await click(box(c));
     await submit(c);
     unmountAll();

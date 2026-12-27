@@ -11,7 +11,7 @@ const HARNESSES: Harness[] = [
 ];
 const AGENT: SavedAgent = { id: 'ag_rev', name: 'Reviewer', description: 'Reads diffs', harness: 'claude', access: 'subscription', mode: 'direct', model: 'opus' } as SavedAgent;
 
-const ORDER = ['From', 'Name', 'Access', 'Model (optional)', 'Description (optional)', 'Mode', 'Setup'];
+const ORDER = ['From', 'Name', 'Access', 'Model (optional)', 'Description (optional)', 'Setup'];
 
 async function fieldsOf(edit?: SavedAgent): Promise<string[]> {
   const r = await render(<AgentsDialog loadHarnesses={async () => HARNESSES} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} edit={edit} />);

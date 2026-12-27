@@ -104,13 +104,14 @@ and links to that key.
 again. No runner or agent holds it. An agent on a subscription uses its tool's own sign-in on the
 machine that runs it, which **Machines** shows.
 
-An agent's **Mode** says where its edits land: in your folder, or in a copy. **Runs with no box**
-takes the wall off a Direct agent, if its key allows it.
+An agent's **Setup** holds three choices. **Mode** says where its edits land: in your folder, or in a
+copy. **Runs in a box** is on. Turned off, it takes the wall off a Direct agent, if its key allows it.
+**Home** says whose setup its turns use: yours, or the agent's own.
 
-The agent form shows a name, where the agent comes from (a harness or a package), its model and its
-key. The rest is behind **More**. The pencil on **Its key** narrows what the agent may do: four
-switches, and **Edit lines** for the lines themselves. Untouched, the agent may do what the key above
-it may.
+The agent form is one flat list. **From** (a harness or a package) fills in the name. A missing model
+key is pasted right under **Access**, and is kept in Keys. **Its key may** says what the agent may do:
+four switches, or **Lines** for the lines themselves. Untouched, the agent may do what the key above it
+may.
 
 The agent form's **Model** offers the models the agent's access can use now, with their names where
 the source gives one. Its hover text says where the list came from and when, and **Refresh** reads it again. You

@@ -2,7 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { FolderInfo, folderName, foldersToOffer, lastMachine, RECENT_KEEP } from '../data/folders';
 import { agentMode } from '../data/agentMode';
 import { Harness, RunnerInfo, SavedAgent, SessionSetup } from '../types';
-import { agentLine } from './AgentsDialog';
+import { agentLine, agentTip } from './AgentsDialog';
 import { Button, Combo, ComboChoice, FieldLabel, Select } from './Controls';
 import { Dialog, DialogActions, DialogBody } from './Dialog';
 import { FolderListing } from '../data/folderBrowse';
@@ -304,6 +304,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
           <Select
             name="agent"
             label="Agent"
+            title="Who does the work in this session."
             value={agent}
             disabled={!agents}
             placeholder={agents ? 'No agents' : agentsError ? '' : LOADING}
@@ -315,7 +316,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             }))}
             onChange={setAgent}
           />
-          {chosen && <span className="nd-note">{agentLine(chosen, harnesses)}</span>}
+          {chosen && <span className="nd-note" title={agentTip(chosen, harnesses, agentLine(chosen, harnesses))}>{agentLine(chosen, harnesses)}</span>}
           {agents && agents.length === 0 && (
             <span className="nd-note">
               No agents yet.{' '}
@@ -334,6 +335,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             <Select
               name="machine"
               label="Machine"
+              title="Where its turns run."
               value={picked ? machine : ''}
               placeholder="Pick a machine"
               options={usable.map((m) => ({

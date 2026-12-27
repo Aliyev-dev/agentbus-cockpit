@@ -121,29 +121,68 @@ describe('the name', () => {
 });
 
 describe('the help', () => {
-  it('is the title of each label or switch and the description of its control, never text in sight', async () => {
+  const title = (el: Element | null) => el?.getAttribute('title') ?? null;
+  const described = (sel: string) => q(sel)!.getAttribute('aria-description');
+
+  it('is on a control that is clear from itself, and on a label only where that is not enough', async () => {
     await form();
     await choose(document, 'from', 'package:reviewer');
     await click(q('[data-mode="direct"]'));
-    const controls: Record<string, string> = {
-      From: '[name="from"]', Harness: '[aria-label="Harness"]', Name: '[name="name"]', Access: '[aria-label="Access"]',
-      'Model (optional)': '[name="model"]', Mode: '[aria-label="Mode"]', 'Its key may': '.may-list', Setup: '[aria-label="Setup"]',
-    };
-    const labels = [...document.querySelectorAll('.agent-form .ad-set span[title]')];
-    expect(labels.map((l) => l.textContent)).toEqual(Object.keys(controls));
-    for (const l of labels) {
-      const help = l.getAttribute('title')!;
-      expect(help.length).toBeGreaterThan(20);
-      expect(q(controls[l.textContent!])!.getAttribute('aria-description'), l.textContent!).toBe(help);
-      expect(document.querySelector('.agent-form')!.textContent).not.toContain(help);
-    }
-    // A switch's words are the switch: its title is its description.
+    const labels = [...document.querySelectorAll('.agent-form .ad-set span[title]')].filter((x) => !x.matches('.nd-seg'));
+    expect(labels.map((l) => l.textContent)).toEqual(['From', 'Name', 'Home', 'Its key may']);
+    // Every choice says itself: each option its own, or the group for all.
+    const options = [...document.querySelectorAll('.agent-form [role="radio"]')];
+    expect(options.length).toBeGreaterThan(8);
+    for (const o of options) expect(title(o) ?? title(o.parentElement), o.textContent!).toBeTruthy();
     const switches = [...document.querySelectorAll('.agent-form [role="switch"]')];
     expect(switches).toHaveLength(5);
-    for (const s of switches) expect(s.getAttribute('title')!.length).toBeGreaterThan(20);
-    // No icon, and nothing said at rest.
+    for (const s of switches) expect(title(s)!.length).toBeGreaterThan(20);
+    // An input's help is its placeholder.
+    for (const name of ['name', 'model', 'description']) expect((field(name) as HTMLInputElement).placeholder, name).toBeTruthy();
+  });
+
+  it('is said once: no text twice, none in sight, and no line or icon', async () => {
+    await form();
+    await choose(document, 'from', 'package:reviewer');
+    const said = [...document.querySelectorAll('.agent-form [title]')].map((x) => title(x)!);
+    expect(new Set(said).size).toBe(said.length);
+    for (const t of said) expect(document.querySelector('.agent-form')!.textContent).not.toContain(t);
     expect(q('.act-info, .ad-set .nd-note, .ad-set .form-warn, .ad-set .form-error')).toBeNull();
   });
+
+  it('is all in the description of its control, for a screen reader', async () => {
+    await form();
+    await choose(document, 'from', 'package:reviewer');
+    expect(described('[name="from"]')).toContain('A harness is the tool that runs the agent.');
+    expect(described('[name="name"]')).toBe('What the agent is called. It follows From until you type one.');
+    expect(described('[aria-label="Access"]')).toContain('How it reaches its model');
+    expect(described('[name="model"]')).toContain('type a model id');
+    expect(described('[aria-label="Mode"]')).toContain('Copy: its edits land in a copy of your folder.');
+    expect(described('[aria-label="Home"]')).toContain('cannot change after');
+    expect(described('.may-list')).toContain('What its key allows');
+  });
+
+  it('on edit says nothing that is true of a new agent alone', async () => {
+    await form({ edit: { id: 'a_1', name: 'Rex', harness: 'claude', access: 'subscription', mode: 'direct', home: 'agent' } as SavedAgent });
+    expect(document.querySelector('.agent-form')!.outerHTML).not.toContain('It follows From');
+    expect(title(q('[name="from"]'))).toBe('The tool that runs the agent.');
+    expect(title(q('.ad-fixed'))).toBe('Its turns use a home of its own, with its own sign-in.');
+  });
+});
+
+describe('Setup', () => {
+  it.each([undefined, { id: 'a_1', name: 'Rex', harness: 'claude', access: 'subscription', mode: 'direct' } as SavedAgent])(
+    'holds the mode, the box and the home, between Description and the key: %#',
+    async (edit) => {
+      await form(edit && { edit: { ...edit, key_id: ROOT.id } });
+      const setup = q('[role="group"][aria-label="Setup"]')!;
+      expect(setup.previousElementSibling!.querySelector('[name="description"]')).not.toBeNull();
+      expect(setup.nextElementSibling!.classList).toContain('agent-key');
+      expect([...setup.children].map((x) => x.querySelector('[role="radiogroup"], [role="switch"], .ad-fixed')?.textContent ?? x.textContent)).toEqual([
+        'Setup', 'DirectCopy', 'Runs in a box', edit ? 'Mine' : "MineThe agent's own",
+      ]);
+    },
+  );
 });
 
 describe('a choice', () => {
@@ -242,11 +281,11 @@ describe('the harness under From', () => {
   });
 });
 
-describe('no box', () => {
-  it('has its switch under Direct, and says the risk only while it is on', async () => {
+describe('the box', () => {
+  it('is on, with its switch under Direct, and says the risk only while it is off', async () => {
     await form();
     const mode = () => q('[data-mode]')!.closest('.nd-field')!;
-    expect(mode().querySelector('[name="box"]')).not.toBeNull();
+    expect(mode().querySelector('[name="box"]')!.getAttribute('aria-checked')).toBe('true');
     expect(q('.box-warn')).toBeNull();
     await click(q('[name="box"]'));
     expect(mode().querySelector('.box-warn')!.textContent).toBe('With no box, its commands can write outside your folder.');

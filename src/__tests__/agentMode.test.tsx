@@ -43,9 +43,10 @@ describe('the agent dialog’s Mode', () => {
     await flush();
     expect(picked()).toBe('direct');
     expect([...document.querySelectorAll('.agent-form [data-mode]')].map((x) => x.textContent)).toEqual(['Direct', 'Copy']);
-    const field = document.querySelector('.agent-form [data-mode]')!.closest('.nd-field')!;
+    const field = document.querySelector('.agent-form [data-mode]')!.closest('.under')!;
     const help = 'Direct: its edits land in your folder. Copy: its edits land in a copy of your folder.';
-    expect(field.querySelector(':scope > span')!.getAttribute('title')).toBe(help);
+    expect([...field.querySelectorAll('[data-mode]')].map((x) => x.getAttribute('title'))).toEqual(['Its edits land in your folder.', 'Its edits land in a copy of your folder.']);
+    expect(field.querySelector(':scope > span')!.getAttribute('title')).toBeNull();
     expect(field.querySelector('[role="radiogroup"]')!.getAttribute('aria-description')).toBe(help);
     expect(field.querySelector('.nd-note')).toBeNull();
     r.unmount();

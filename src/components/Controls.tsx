@@ -566,10 +566,12 @@ export const Seg: React.FC<{
   onChange: (v: string) => void;
   // The attribute each option carries its value in, for tests and styles.
   dataKey?: string;
-  // The field's help (FieldLabel), for a screen reader.
+  // The field's help, for a screen reader.
   help?: string;
-}> = ({ label, value, options, onChange, dataKey, help }) => (
-  <span className="nd-seg" role="radiogroup" aria-label={label} aria-description={help}>
+  // What the choice is, on hover over an option with no title of its own.
+  title?: string;
+}> = ({ label, value, options, onChange, dataKey, help, title }) => (
+  <span className="nd-seg" role="radiogroup" aria-label={label} aria-description={help} title={title}>
     {options.map((o) => (
       <button
         type="button"
@@ -706,8 +708,8 @@ export const KindPill: React.FC<{ kind: 'agent' | 'command'; title?: string }> =
 // FieldLabel is a form field's name, in both dialogs. A field the form
 // accepts empty says "(optional)" after its name, muted: drawn here only, so
 // every optional field is marked one way. A required one carries no mark. help is
-// what the field is for, on hover over the label; its control gets the same text,
-// for a screen reader.
+// what the field is for, on hover over the label, only where its control and its
+// placeholder do not say it (PRINCIPLES, help in every dialog).
 export const FieldLabel: React.FC<{ name: string; optional?: boolean; id?: string; help?: string }> = ({ name, optional, id, help }) => (
   <span id={id} title={help}>
     {name}

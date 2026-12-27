@@ -49,6 +49,7 @@ interface RightPanelProps {
   sessionCostUsd?: number | null;
   sessionCostComplete?: boolean;
   agentName?: string;
+  agentTip?: string;
   // The call level: the model.requested id of the call, in `turn`.
   callId?: string | null;
   onLevel?: (level: Level) => void;
@@ -123,6 +124,7 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
         costUsd={props.sessionCostUsd}
         costComplete={props.sessionCostComplete}
         agentName={props.agentName ?? session.agent}
+        agentTip={props.agentTip}
         onSelectTurn={(t) => props.onSelectTurn?.(t)}
         totalTurns={props.totalTurns}
         older={props.older}

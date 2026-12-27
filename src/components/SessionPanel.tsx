@@ -16,6 +16,8 @@ interface SessionPanelProps {
   costUsd?: number | null;
   costComplete?: boolean;
   agentName: string;
+  // What each part of that name is, on hover (AgentsDialog agentTip).
+  agentTip?: string;
   onSelectTurn: (turn: Turn) => void;
   // How many turns the session has. It may hold only its newest ones: older
   // says more are left, and onLoadOlder reads a page more.
@@ -31,6 +33,7 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
   costUsd,
   costComplete,
   agentName,
+  agentTip,
   onSelectTurn,
   totalTurns,
   older,
@@ -80,7 +83,7 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
         </div>
         <div className="kvs sess-kvs">
           <span>Agent</span>
-          <span>{agentName}</span>
+          <span title={agentTip}>{agentName}</span>
           <span>Folder</span>
           <span>{session.noFolder ? NO_FOLDER : folder ? folder : <span className="dim">not known</span>}</span>
           {modeOf(session) !== 'direct' && (

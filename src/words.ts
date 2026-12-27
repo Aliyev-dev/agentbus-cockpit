@@ -7,16 +7,23 @@
 // screen: that is the framework's word for its own part.
 export const PRODUCT = 'AgentBus';
 
-// What each field of the agent form is for, on hover over its label.
+// The agent form's help, by PRINCIPLES' one rule: on the control when it is clear
+// from itself, else in the placeholder, else on hover over the label. A group's
+// whole text is its description for a screen reader, whichever of them shows it.
 export const AGENT_HELP = {
   from: 'A harness is the tool that runs the agent. A package is a ready agent: it fills the fields below, and you can still change them.',
   harness: 'The tool that runs the agent.',
-  name: 'What the agent is called. It follows From until you type one.',
+  name: 'What the agent is called.',
+  nameFrom: 'It follows From until you type one.',
   access: "How it reaches its model: the tool's own subscription, or a key that is billed by use.",
   model: 'Pick one, or type a model id. Left empty, the harness uses its own default.',
+  modelOf: 'Harness default leaves the choice to the harness.',
   mode: 'Direct: its edits land in your folder. Copy: its edits land in a copy of your folder.',
-  box: 'The box keeps its commands inside your folder. Leave this off unless a tool it needs cannot run in the box.',
-  setup: 'Whose setup its turns use: yours, or a home of its own with its own sign-in. It is set when the agent is made and cannot change after.',
+  modes: { direct: 'Its edits land in your folder.', copy: 'Its edits land in a copy of your folder.' },
+  box: 'The box keeps its commands inside your folder. Turn this off only when a tool it needs cannot run in the box.',
+  home: 'Whose setup its turns use: yours, or a home of its own with its own sign-in. It is set when the agent is made and cannot change after.',
+  homes: { person: 'Its turns use your setup and your sign-in.', agent: 'Its turns use a home of its own, with its own sign-in.' },
+  homeFixed: 'It is set when the agent is made and cannot change after.',
 } as const;
 
 // One name for a list of turns: the API's "session". Never "conversation" or
@@ -67,6 +74,16 @@ const ACCESS_LABELS: Record<string, string> = {
 export function accessLabel(kind: string, label?: string): string {
   return ACCESS_LABELS[kind] ?? (label || kind);
 }
+
+// How an access reaches the model, in a few words: on hover over the choice in
+// the agent form, and over an agent's line.
+const ACCESS_HELP: Record<string, string> = {
+  subscription: "reaches the model with the tool's own sign-in, on your plan",
+  openrouter: 'reaches the model with your OpenRouter key, billed by use',
+  api: "reaches the model with its vendor's API key, billed by use",
+};
+
+export const accessHelp = (kind: string): string => ACCESS_HELP[kind] ?? 'reaches the model with a key, billed by use';
 
 // The state words: one lowercase word per state, the same on the session
 // card, the chat, the panel, the queue and the runners.
