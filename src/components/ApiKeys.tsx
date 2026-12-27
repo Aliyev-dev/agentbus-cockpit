@@ -791,6 +791,7 @@ export const AgentKey: React.FC<{
       ) : (
         <LinesField
           bare
+          help={help}
           text={lines.text}
           onText={(text) => {
             // The text stays while typed in, whatever it comes to.

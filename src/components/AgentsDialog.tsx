@@ -814,7 +814,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                 )}
                 <div className="nd-field">
                   <label>
-                    <FieldLabel name="Model" optional={!needsModel} />
+                    <FieldLabel name="Model" optional={!needsModel} help={access?.any_model ? "Pick one, or type a model id." : undefined} />
                     {access?.any_model ? (
                       <Combo
                         name="model"
@@ -916,6 +916,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                       <Switch name="box" label="Runs in a box" title={AGENT_HELP.box} on={!form.noBox} onChange={(v) => update({ noBox: !v, lines: pressBox(form.lines, !v) })} />
                     </div>
                   )}
+                  {form.mode === "copy" && form.noBox && <span className="nd-note box-copy">In a copy the box stays on. Off counts only for Direct.</span>}
                   {boxless(form) && (
                     <Notice kind="warn" className="box-warn">
                       With no box, its commands can write outside your folder.

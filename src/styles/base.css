@@ -119,10 +119,10 @@ button:focus { outline: none; }
    is read and copied, where a press does nothing else. */
 body, label { cursor: default; }
 a[href], button, summary, [role="button"], .pick, .c-title-edit { cursor: pointer; }
-input, textarea, pre:not(.pick pre, .tb pre, .shell pre), .prompt { cursor: text; }
-:disabled, textarea:read-only { cursor: default; }
+input, textarea, pre:not(.pick pre, .tb pre), .prompt { cursor: text; }
+:disabled { cursor: default; }
 /* Not to be pressed, inside or in place of something that is. */
-.pick.on.side-link, .row.on:not(:has(button.row-name:not(.s-tt-edit))), .row-more, .shell, .md-file { cursor: default; }
+.pick.on.side-link, .pick.on.prow, .row.on:not(:has(button.row-name:not(.s-tt-edit))), .row-more, .shell, .md-file { cursor: default; }
 
 #app { width: 100vw; height: 100vh; display: flex; transform-origin: 0 0; background: var(--bg); overflow: hidden; }
 

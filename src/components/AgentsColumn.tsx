@@ -138,7 +138,7 @@ const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void } & Pick<Agen
           ['Access', accessWord(a)],
           ['Model', a.model],
           ['Plan', plan.map((p) => <div key={p.window}>{planLine(p, now)}</div>)],
-          ['Setup', HOME_WORD[agentHome(a)]],
+          ['Home', HOME_WORD[agentHome(a)]],
           ['Package', a.from && `${a.from.package} v${a.from.version}`],
           ['Its key', a.key_id && <code>{a.key_id}</code>],
           ['Made', formatWhen(a.created)],

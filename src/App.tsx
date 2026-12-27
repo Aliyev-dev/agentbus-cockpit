@@ -2585,8 +2585,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         session={sessionView}
         sessionCostUsd={sessionView?.cost_usd}
         sessionCostComplete={sessionView?.cost_complete}
-        agentName={nameOf(sessionView?.agent)}
-        agentTip={tipOf(sessionView?.agent)}
+        agentName={nameOf(author.id || sessionView?.agent)}
+        agentTip={tipOf(author.id)}
         callId={selectedCallId}
         onLevel={(l) => (l === 'session' ? selectSessionLevel() : setLevel(l))}
         onSelectTurn={selectTurnLevel}

@@ -52,7 +52,7 @@ describe('the mouse', () => {
       <p data-is="default">text</p>
       <label><span title="help" data-is="default">Name</span><input type="text" data-is="text"></label>
       <input type="password" data-is="text"><textarea data-is="text"></textarea>
-      <textarea readonly data-is="default"></textarea><input disabled data-is="default">
+      <textarea class="prompt prompt-box" readonly data-is="text"></textarea><input disabled data-is="default">
       <button><span data-is="pointer">Go</span></button><button disabled><span data-is="default">Go</span></button>
       <a href="/x" data-is="pointer">x</a><details><summary data-is="pointer">x</summary></details>
       <div class="colhead-title c-title-edit" data-is="pointer">A session</div>
@@ -62,6 +62,7 @@ describe('the mouse', () => {
       <span role="button" data-is="pointer">!</span>
       <pre><span data-is="text">output</span></pre><div class="prompt"><p data-is="text">a prompt</p></div>
       <div class="tb"><pre data-is="default">in a turn</pre></div>
+      <div class="shell"><pre data-is="text">a command's output</pre></div><a href="/x" class="prow pick on" data-is="default">Here</a>
       <div class="tb pick"><b data-is="pointer">Turn 1</b><div class="shell" data-is="default">ls</div></div>`;
     const all = [...document.querySelectorAll('[data-is]')];
     expect(all.map((el) => [el.outerHTML, over(el)])).toEqual(all.map((el) => [el.outerHTML, el.getAttribute('data-is')]));
@@ -114,7 +115,7 @@ describe('help in the other dialogs', () => {
     const machines = [{ id: 'r1', name: 'mac', machine: 'm1', online: true }, { id: 'r2', name: 'neon', machine: 'm2', online: true }] as unknown as RunnerInfo[];
     await render(<NewSessionDialog loadAgents={async () => [AGENT]} machines={machines} onStart={async () => {}} onClose={() => {}} />);
     await flush();
-    check(document.querySelector('[name="machine"]') ? 4 : 3);
+    check(4);
   });
 
   it('Feedback', async () => {

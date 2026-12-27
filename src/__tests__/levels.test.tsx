@@ -70,6 +70,15 @@ async function esc(target: EventTarget = window) {
 }
 
 describe('selection levels', () => {
+  it("the session's panel names its saved agent, and says on hover what each part is", async () => {
+    const named = events().map((e) => (e.kind === 'turn.started' || e.kind === 'session.registered' ? { ...e, agent_id: 'a_1' } : e));
+    const { r, q, crumb } = await app(withSaved(new ReplayDataSource(jsonl(named))));
+    await click(crumb('Session') ?? r.container.querySelector('#p-head .crumb'));
+    await flush();
+    const agent = q('.sess-kvs [title^="Claude Code: the tool"]');
+    expect(agent?.textContent).toBe('Claude Code · haiku');
+  });
+
   it('starts with the panel closed and nothing marked; a click on a turn opens it there', async () => {
     const r = await render(<App dataSource={new ReplayDataSource(jsonl(events()))} />);
     await flush();

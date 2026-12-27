@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Button, Switch } from './Controls';
+import { Button, FieldLabel, Switch } from './Controls';
 import { Dialog, DialogActions } from './Dialog';
 import { Notice } from './Notice';
 import { FEEDBACK_TEAM } from '../words';
@@ -83,7 +83,7 @@ export const FeedbackDialog: React.FC<FeedbackDialogProps> = ({ version, onClose
           />
         </label>
         <label>
-          <span>Email (optional)</span>
+          <FieldLabel name="Email" optional />
           <input
             type="email"
             name="email"

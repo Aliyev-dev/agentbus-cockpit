@@ -129,7 +129,7 @@ describe('the help', () => {
     await choose(document, 'from', 'package:reviewer');
     await click(q('[data-mode="direct"]'));
     const labels = [...document.querySelectorAll('.agent-form .ad-set span[title]')].filter((x) => !x.matches('.nd-seg'));
-    expect(labels.map((l) => l.textContent)).toEqual(['From', 'Name', 'Home', 'Its key may']);
+    expect(labels.map((l) => l.textContent)).toEqual(['From', 'Name', 'Model (optional)', 'Home', 'Its key may']);
     // Every choice says itself: each option its own, or the group for all.
     const options = [...document.querySelectorAll('.agent-form [role="radio"]')];
     expect(options.length).toBeGreaterThan(8);
@@ -166,6 +166,7 @@ describe('the help', () => {
     await form({ edit: { id: 'a_1', name: 'Rex', harness: 'claude', access: 'subscription', mode: 'direct', home: 'agent' } as SavedAgent });
     expect(document.querySelector('.agent-form')!.outerHTML).not.toContain('It follows From');
     expect(title(q('[name="from"]'))).toBe('The tool that runs the agent.');
+    expect(described('[name="from"]')).toBe('The tool that runs the agent.');
     expect(title(q('.ad-fixed'))).toBe('Its turns use a home of its own, with its own sign-in.');
   });
 });

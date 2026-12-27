@@ -249,7 +249,7 @@ export const Select: React.FC<{
         name={name}
         value={value}
         aria-label={label}
-        aria-description={help}
+        aria-description={help ?? title}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={open ? menuId : undefined}
@@ -571,7 +571,7 @@ export const Seg: React.FC<{
   // What the choice is, on hover over an option with no title of its own.
   title?: string;
 }> = ({ label, value, options, onChange, dataKey, help, title }) => (
-  <span className="nd-seg" role="radiogroup" aria-label={label} aria-description={help} title={title}>
+  <span className="nd-seg" role="radiogroup" aria-label={label} aria-description={help ?? title} title={title}>
     {options.map((o) => (
       <button
         type="button"
