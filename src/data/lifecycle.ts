@@ -4,7 +4,7 @@
 // session. The service's OpenAPI description says which it is.
 //
 // Every API name this uses is here, so a rename is one edit.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CockpitEvent, DataSource } from '../types';
 
 export const ARCHIVED = 'session.archived';
@@ -147,20 +147,28 @@ export interface ArchiveRead {
 
 // Reads the archive of session (null: none to read) and reads it again each
 // time rev moves: a machine says what it removed when it has done it.
-export function useArchive(source: DataSource, session: string | null, rev: string): ArchiveRead {
+// Answers for any session: what was read for one stands while rev is the
+// same, so it shows at once when it is picked again.
+export function useArchive(source: DataSource, session: string | null, rev: string): (session: string | null) => ArchiveRead {
+  const was = useRef(new Map<string, ArchiveRead>());
   const [read, setRead] = useState<{ session: string; got: ArchiveRead } | null>(null);
   useEffect(() => {
     if (session === null) setRead(null);
     if (session === null || !source.getArchiveEvents) return;
     let live = true;
+    const say = (got: ArchiveRead) => {
+      if (!live) return;
+      was.current.set(`${session}/${rev}`, got);
+      setRead({ session, got });
+    };
     source.getArchiveEvents(session).then(
-      (events) => live && setRead({ session, got: { facts: archiveFacts(events) } }),
-      (err) => live && setRead({ session, got: { error: (err as Error).message } })
+      (events) => say({ facts: archiveFacts(events) }),
+      (err) => say({ error: (err as Error).message })
     );
     return () => {
       live = false;
     };
   }, [source, session, rev]);
-  return session !== null && read?.session === session ? read.got : NOT_READ;
+  return (id) => (id === null ? NOT_READ : read?.session === id ? read.got : (was.current.get(`${id}/${rev}`) ?? NOT_READ));
 }
 const NOT_READ: ArchiveRead = {};

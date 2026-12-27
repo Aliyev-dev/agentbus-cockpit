@@ -485,7 +485,8 @@ describe('the switch window', () => {
 
     await click(rowOf('b'));
     expect(rowOf('b')?.classList.contains('on')).toBe(true);
-    expectShowing('a', 'session');
+    // The panel too: it stays on the turn that was open in A.
+    expectShowing('a');
 
     // A message sent from A's conversation goes to A.
     const ta = q('#input') as HTMLTextAreaElement;

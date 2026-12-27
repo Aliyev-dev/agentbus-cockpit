@@ -172,6 +172,8 @@ interface ConvoColumnProps {
   // files, and Review, which opens the apply preview in the right panel.
   // tooBig: the copy has too many files to track, so no count and no Review.
   applyBar?: { count: number; onReview: () => void; tooBig?: boolean } | null;
+  // Whether there is such work is still being read.
+  barLater?: boolean;
   // The session's "!" commands from before AgentBus 0.5, oldest first, shown
   // read-only between its turns. A "!" message now runs its line as a turn
   // of the shell agent in this session, shown as a command.
@@ -1030,6 +1032,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   queuedTurns,
   onRename,
   applyBar,
+  barLater,
   commands,
   onBack,
   archived,
@@ -1057,6 +1060,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     onDraftChange?.(session.id, draft);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft, session.id]);
+  // The apply bar was not known when the session was drawn: its line is kept
+  // free, so the messages stay where they are when it comes.
+  const [keepBar] = useState(!!barLater);
   // The header's name is being edited.
   const [renaming, setRenaming] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -2137,7 +2143,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             </span>
             <span className="ab-text">{TOO_BIG}</span>
           </div>
-        ) : applyBar && applyBar.count > 0 && (
+        ) : applyBar && applyBar.count > 0 ? (
           <div className="apply-bar">
             <span className="ab-dot" aria-hidden="true">
               ●
@@ -2148,6 +2154,11 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             <Button kind="link" className="ab-review" onClick={applyBar.onReview}>
               Changes ▸
             </Button>
+          </div>
+        ) : keepBar && (
+          // As tall as the bar: its link is the tallest part.
+          <div className="apply-bar" aria-hidden="true" style={{ visibility: 'hidden' }}>
+            <span className="ab-review">&nbsp;</span>
           </div>
         )}
         {offers}
