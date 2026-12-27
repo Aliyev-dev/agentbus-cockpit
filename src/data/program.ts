@@ -25,6 +25,11 @@ const RUNS_NOTHING = /^\s*(?:#|$)/;
 const ENV_VALUE_FLAGS = new Set(['-u', '-C', '-P', '-a', '--unset', '--chdir', '--argv0']);
 const SHORT_VALUE_FLAGS = new Set(['u', 'C', 'P', 'a']);
 
+// A word up to the first ; & or | in it that is not quoted or escaped: a shell
+// ends the command there, with or without a space before it.
+const TO_OPERATOR = /^((?:\\.|"[^"]*"|'[^']*'|[^\\"';&|])*)[;&|]/;
+const untilOperator = (w: string): string => TO_OPERATOR.exec(w)?.[1] ?? w;
+
 function unquote(w: string): string {
   return (w.startsWith("'") && w.endsWith("'")) || (w.startsWith('"') && w.endsWith('"'))
     ? w.slice(1, -1)
@@ -95,8 +100,10 @@ export function programOf(line: string): Program {
   const first = rest.match(WORD) ?? [];
   const at = first.findIndex((w) => !ASSIGNMENT.test(w));
   const base = (w: string) => w.replace(/^["']|["']$/g, '').split('/').filter(Boolean).pop() ?? '';
-  const word = at >= 0 && base(first[at]) === 'env' ? envProgram(first, at) : at >= 0 ? first[at] : undefined;
-  const file = base(word ?? '');
+  const own = at >= 0 ? untilOperator(first[at]) : '';
+  // env that an operator ends runs no program.
+  const word = base(own) !== 'env' ? own : own === first[at] ? envProgram(first, at) : undefined;
+  const file = base(untilOperator(word ?? ''));
   if (file === '') return { name: 'command', verb: 'running' };
   return { name: file, verb: VERBS.get(file.toLowerCase()) ?? 'running' };
 }
