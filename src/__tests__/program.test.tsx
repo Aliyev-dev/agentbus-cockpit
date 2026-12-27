@@ -88,7 +88,14 @@ describe('the program a line runs', () => {
     // Quoted or escaped, it is part of the name; in a value, it ends nothing.
     expect(programOf('"/my dir/run;me" x').name).toBe('run;me');
     expect(programOf('run\\;me x').name).toBe('run\\;me');
+    expect(programOf('"run\\";me" x').name).toBe('run\\";me');
     expect(programOf('DIR=$(a;b) make gate').name).toBe('make');
+    expect(programOf('env DIR=$(a;b) make gate').name).toBe('make');
+    // What env -S splits is not read by the shell: an operator in it is plain text.
+    expect(programOf("env -S 'run;me arg'").name).toBe('run;me');
+    expect(programOf("env -S'run;me arg'").name).toBe('run;me');
+    expect(programOf("env --split-string='run;me arg'").name).toBe('run;me');
+    expect(programOf("env -S 'npm test'; ls").name).toBe('npm');
   });
   it('is the program’s own word, "running" unless a better verb is clearly known', () => {
     expect(programOf('./scripts/check.sh --fast')).toEqual({ name: 'check.sh', verb: 'running' });
