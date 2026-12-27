@@ -20,6 +20,8 @@ import { harnessName } from '../words';
 
 interface AgentsListProps {
   agents: SavedAgent[];
+  // The first read of them has not answered.
+  reading?: boolean;
   // Picks one, or lets it go when it is the one picked.
   selectedAgentId?: string | null;
   onSelectAgent?: (agentId: string) => void;
@@ -42,6 +44,7 @@ interface AgentsListProps {
 
 const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
   agents,
+  reading,
   selectedAgentId,
   onSelectAgent,
   onEditAgent,
@@ -57,7 +60,7 @@ const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
   const [removing, setRemoving] = useState<SavedAgent | null>(null);
   return (
     <>
-      {agents.length === 0 && <p className="empty agents-empty">No agents yet.</p>}
+      {agents.length === 0 && !reading && <p className="empty agents-empty">No agents yet.</p>}
       {agents.length > 0 && (
         <Rows label="Agents" columns={wide ? ['Mode', 'Access', 'Model', 'Plan'] : undefined}>
           {agents.map((a) => {

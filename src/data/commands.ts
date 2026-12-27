@@ -40,6 +40,8 @@ export interface CommandsView {
   all: ApiCommand[];
   // The commands a session asked for.
   ofSession(session: string): ApiCommand[];
+  // Whether a command a session's ons name has not been asked for once yet.
+  reading(session: string): boolean;
   // Stops one; read again at once.
   stop?(id: string): Promise<'stopping' | 'not-running'>;
 }
@@ -49,6 +51,7 @@ export function useCommands(src: QueueSource | undefined, ons: ApiOn[] | null | 
   const [byId, setById] = useState<ReadonlyMap<string, ApiCommand>>(new Map());
   const known = useRef<Set<string>>(new Set());
   const gone = useRef<Set<string>>(new Set());
+  const asked = useRef<Set<string>>(new Set());
   const [kick, setKick] = useState(0);
   const ids = commandIds(ons).join(',');
   const latest = useRef(byId);
@@ -77,6 +80,7 @@ export function useCommands(src: QueueSource | undefined, ons: ApiOn[] | null | 
         )
       );
       if (!active || unauthorized) return;
+      for (const [id] of got) asked.current.add(id);
       setById((cur) => {
         const next = new Map(cur);
         for (const [id, c] of got) {
@@ -121,8 +125,9 @@ export function useCommands(src: QueueSource | undefined, ons: ApiOn[] | null | 
   return useMemo(() => {
     if (!can) return undefined;
     const all = [...byId.values()].sort((a, b) => compareApiTime(a.created, b.created));
-    return { all, ofSession: (s) => all.filter((c) => c.session === s), stop: src?.stopCommand ? stop : undefined };
-  }, [can, byId, stop, src]);
+    const reading = (s: string) => commandIds(ons?.filter((on) => on.session === s)).some((id) => !asked.current.has(id));
+    return { all, reading, ofSession: (s) => all.filter((c) => c.session === s), stop: src?.stopCommand ? stop : undefined };
+  }, [can, byId, stop, src, ons]);
 }
 
 // A command line on one line, cut to max characters, for a label; the whole

@@ -249,7 +249,7 @@ export const Select: React.FC<{
         name={name}
         value={value}
         aria-label={label}
-        aria-description={help ?? title}
+        aria-description={help ?? (title === label ? undefined : title)}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={open ? menuId : undefined}

@@ -157,6 +157,8 @@ interface ConvoColumnProps {
   // What stands over the message box: the texts on offer.
   offers?: React.ReactNode;
   onDraftChange?: (sessionId: string, text: string) => void;
+  // Text that goes back in the box of a session that has left the screen.
+  onTextBack?: (sessionId: string, text: string) => void;
   // The sessions this session asked (ask_agent, review_turn, run_command)
   // that are still under way (data/tree.ts runningAsks): one level only. Each
   // is one line in Waiting on, above the message box, gone when its work
@@ -172,6 +174,8 @@ interface ConvoColumnProps {
   // files, and Review, which opens the apply preview in the right panel.
   // tooBig: the copy has too many files to track, so no count and no Review.
   applyBar?: { count: number; onReview: () => void; tooBig?: boolean } | null;
+  // Whether there is such work is still being read.
+  barLater?: boolean;
   // The session's "!" commands from before AgentBus 0.5, oldest first, shown
   // read-only between its turns. A "!" message now runs its line as a turn
   // of the shell agent in this session, shown as a command.
@@ -1016,6 +1020,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   again: keptAgain,
   offers,
   onDraftChange,
+  onTextBack,
   agents,
   agentStatus,
   defaultAgent,
@@ -1030,6 +1035,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   queuedTurns,
   onRename,
   applyBar,
+  barLater,
   commands,
   onBack,
   archived,
@@ -1057,6 +1063,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     onDraftChange?.(session.id, draft);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft, session.id]);
+  // The apply bar was not known when the session was drawn: its line is kept
+  // free, so the messages stay where they are when it comes.
+  const [keepBar] = useState(!!barLater);
   // The header's name is being edited.
   const [renaming, setRenaming] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -1603,6 +1612,12 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // starts. Cancel drops it; Edit then puts its text back in the box, to
   // send again as a new turn. A turn that started first is
   // not stopped: its message stays, and says so.
+  // The column has left the screen: what comes back goes to the session's box.
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => void (left.current = true);
+  }, []);
   const withdraw = async (p: Pending, how: 'cancel' | 'edit') => {
     if (!onCancelQueued || !p.turn || p.cancelling) return;
     if (how === 'edit' && p.promptLoading) return;
@@ -1622,6 +1637,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       else setPending((list) => list.filter((x) => x.key !== p.key));
       if (how === 'edit') {
         const text = editText(p);
+        if (left.current) return onTextBack?.(session.id, text);
         setDraft((d) => (d.trim() === '' ? text : `${d}\n${text}`));
         inputRef.current?.focus();
       }
@@ -2137,7 +2153,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             </span>
             <span className="ab-text">{TOO_BIG}</span>
           </div>
-        ) : applyBar && applyBar.count > 0 && (
+        ) : applyBar && applyBar.count > 0 ? (
           <div className="apply-bar">
             <span className="ab-dot" aria-hidden="true">
               ●
@@ -2148,6 +2164,11 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             <Button kind="link" className="ab-review" onClick={applyBar.onReview}>
               Changes ▸
             </Button>
+          </div>
+        ) : keepBar && (
+          // As tall as the bar: its link is the tallest part.
+          <div className="apply-bar" aria-hidden="true" style={{ visibility: 'hidden' }}>
+            <span className="ab-review">&nbsp;</span>
           </div>
         )}
         {offers}

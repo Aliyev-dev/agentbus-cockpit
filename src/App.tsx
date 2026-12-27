@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { noteAttention } from './utils/tabAttention';
 import { composing } from './utils/composing';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
@@ -18,10 +18,11 @@ import { nextStep } from './data/nextStep';
 import { turnNotReady } from './data/turnNotReady';
 import { PRODUCT, SESSION, Sessions, SESSIONS } from './words';
 import { useColumns } from './columns';
+import { PanelHead } from './components/PanelHead';
 import { BackButton } from './components/BackButton';
 import { useTabShown } from './data/useTabShown';
 import { useHiddenTurnWatch } from './data/useHiddenTurnWatch';
-import { SecretsApi } from './components/SecretField';
+import { ReadError, SecretsApi } from './components/SecretField';
 import { ApiKeysPage, LineDrafts } from './components/ApiKeys';
 import { IntegrationsPage } from './components/IntegrationsPage';
 import { TokensPage } from './components/TokensPage';
@@ -77,6 +78,7 @@ import {
   TurnDetail,
   VersionInfo,
   TurnText,
+  placeOf,
 } from './types';
 
 // Whether page is a page of its own that the source has the routes for:
@@ -124,6 +126,8 @@ interface Draft {
   // (data/sessionStart.ts). Absent: the service picks it from the agent's mode
   // when the first message is sent.
   workspace?: string;
+  // A session was picked: it takes the draft's place once it can be drawn.
+  leaving?: boolean;
 }
 const draftOf = (id: number, { draft: uid, req, title, workspace }: NonNullable<UnsentText['setup']>): Draft => ({ id, uid, req, title, workspace });
 // The pending list of a draft, before it has a session.
@@ -132,15 +136,15 @@ const draftKey = (id: number) => `draft-${id}`;
 // One yes-or-no the service's OpenAPI description answers (steer, the
 // session's agent, the agent's mode), read once per data source, and once more
 // each time again changes. A read that
-// fails, or a source that cannot ask, says no.
-function useServiceSays(source: DataSource, ask: 'steers' | 'takesSessionAgent' | 'opensOwnWorkspace' | 'archiveRemoves', again?: unknown): boolean {
-  const [yes, setYes] = useState(false);
+// fails, or a source that cannot ask, says no. Undefined until it answers.
+function useServiceSays(source: DataSource, ask: 'steers' | 'takesSessionAgent' | 'opensOwnWorkspace' | 'archiveRemoves', again?: unknown): boolean | undefined {
+  const [yes, setYes] = useState<boolean | undefined>(source[ask] ? undefined : false);
   useEffect(() => {
     if (!source[ask]) return;
     let live = true;
     source[ask]!().then(
       (v) => live && setYes(v),
-      () => {}
+      () => live && setYes((v) => v ?? false)
     );
     return () => {
       live = false;
@@ -293,6 +297,29 @@ interface Shown {
   older: boolean;
 }
 
+// What applying a session's changes would do, as last read.
+interface PreviewRead {
+  session: string;
+  p: ApplyPreview | null;
+  error: string | null;
+}
+
+// A session ready to go on screen, and the turn selected in it.
+interface NextSession {
+  shown: Shown;
+  turn: string | null;
+  // The session's events streamed since its read began.
+  streamed: CockpitEvent[];
+}
+
+// How long after the click the session on screen may stay while the one
+// picked is read. Then the loading line takes its place, and a session whose
+// turns and their text are read is drawn without waiting for more.
+export const SLOW_OPEN_MS = 400;
+// How long the turns wait for their text, so they are drawn once, whole. Only
+// a read that hangs gets this far.
+export const TEXT_WAIT_MS = 5000;
+
 // Add streamed events to the loaded turns they belong to.
 function mergeIntoDetails(details: Record<string, TurnDetail>, events: CockpitEvent[]): Record<string, TurnDetail> {
   let out = details;
@@ -384,13 +411,13 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
 
   // The session on screen, its turns and the turns whose events are loaded.
-  // While switching, it stays the previous session until the new one's turns
-  // arrive.
+  // While another one opens it stays, until that one can be drawn whole
+  // (putOnScreen).
   const [shown, setShown] = useState<Shown | null>(null);
-  // The one owner of "the session on screen": the conversation shown, which
-  // stays the previous session while a new selection loads. Everything that
-  // belongs to the conversation (its rows, their prompt reads, Cancel and
-  // Edit, the panel) follows this id, never the selection.
+  // The one owner of "the session on screen". What acts on the conversation
+  // (Send, Cancel and Edit, the panel) follows this id, never the selection.
+  // The reads that draw a session follow the selection, so they all start at
+  // the click.
   const shownId = shown?.session.id ?? null;
   // Each loaded turn's data revision, by turn id: bumped when a streamed event
   // changes what the turn's Changes and Context tabs would read. Those tabs
@@ -424,9 +451,56 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // cockpit started, or a pick made because the shown one left the list):
   // the pick selects the session level. Only the first pick on load keeps
   // the default, turn 1.
+  //
+  // The session on screen stays until the one picked can be drawn (next,
+  // putOnScreen).
+  // The selected session, read and not on screen yet.
+  const [next, setNext] = useState<NextSession | null>(null);
   const chooseSession = (sessionId: string | null) => {
+    if (!shownId) selectSessionLevel();
+    if (sessionId === selectedSessionRef.current) {
+      // It could not be read: read it again.
+      if (openError !== null) readAgain();
+      return;
+    }
+    // On a page of its own, or a narrow screen's list, no conversation is
+    // seen: there is none to keep.
+    if (sessionId !== shownId && (pageShown || (columns.narrow && columns.column === 'sessions'))) putOnScreen.current(null);
+    setNext(null);
+    setOpenError(null);
+    setOpens((n) => n + 1);
     setSelectedSessionId(sessionId);
-    selectSessionLevel();
+  };
+  const readAgain = () => {
+    setOpens((n) => n + 1);
+    setReloadKey((k) => k + 1);
+  };
+  // The one place the session on screen changes to another (or to none: null).
+  // The header, the chat and the panel change in one drawing, and what belongs
+  // to the session left goes with it. failed: the picked one cannot be read,
+  // so the draft it was started from gives way to the reason.
+  const drawnOnce = useRef(false);
+  const putOnScreen = useRef<(to: NextSession | null, failed?: boolean) => void>(() => {});
+  putOnScreen.current = (to, failed) => {
+    const picked = selectedSessionRef.current;
+    if (!to || to.shown.session.id !== shownId) {
+      setPreviews((cur) => (picked !== null && cur[picked] ? { [picked]: cur[picked] } : {}));
+      setDraft((d) => (d?.leaving ? null : d));
+      if (failed && draft?.session && draft.session === picked) {
+        // Text typed since its message was sent goes on in its session.
+        const typed = boxes.get(draftKey(draft.id));
+        if (typed) boxes.set(picked, typed);
+        setDraft(null);
+      }
+      // A session opens on its own session panel. Only the first one drawn
+      // opens on turn 1.
+      if (drawnOnce.current) selectSessionLevel();
+      setSelectedCallId(null);
+      setApplyOpen(false);
+    }
+    if (to) drawnOnce.current = true;
+    setShown(to?.shown ?? null);
+    setSelectedTurnId(to?.turn ?? null);
   };
   const selectTurnLevel = (turn: Turn) => {
     setSelectedTurnId(turn.id);
@@ -482,6 +556,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // closes, after a remove (agentsKey), and on coming back to the cockpit.
   const [agentsKey, setAgentsKey] = useState(0);
   const [savedAgents, setSavedAgents] = useState<SavedAgent[] | undefined>(undefined);
+  // The first read of the agents, and of the secrets, has failed: the header
+  // names the agent without them.
+  const [agentsFailed, setAgentsFailed] = useState(false);
+  const [secretsFailed, setSecretsFailed] = useState(false);
   // The subscriptions control keeps, for how much of each agent's plan is
   // left: read with the agents. Undefined before the first read, null when
   // the service keeps none.
@@ -548,12 +626,14 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     return { ask };
   };
   const taskOfWorkspace = useMemo(() => workspaceTasks(allSessions ?? []), [allSessions]);
-  // The shown session's queued turns, from the turn list already read
+  // A session's queued turns, from the turn list already read
   // (queued ones come first): whoever asked for them. The list carries
   // no prompt, so each turn's text is read once, as any turn's text is.
-  const [queuedTexts, setQueuedTexts] = useState<Record<string, string>>({});
-  const queuedAsked = (queueView && shownId ? queueView.ofSession(shownId) : []).filter((t) => t.state === 'submitted');
-  const queuedIds = queuedAsked.map((t) => t.id).join(',');
+  // null: its read failed, and is tried again.
+  const [queuedTexts, setQueuedTexts] = useState<Record<string, string | null>>({});
+  const queuedOf = (session: string | null) => (queueView && session ? queueView.ofSession(session) : []).filter((t) => t.state === 'submitted');
+  // Read for the session on screen and the one picked.
+  const queuedKeys = [...new Set([shownId, selectedSessionId])].flatMap((s) => queuedOf(s).map((t) => `${s}\n${t.id}`)).join(',');
   const queuedRead = useRef<Set<string>>(new Set());
   // A read that failed is tried again QUEUED_TEXT_RETRY_MS later; one that
   // worked is kept and not asked for twice.
@@ -566,14 +646,15 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     []
   );
   useEffect(() => {
-    if (!dataSource.getTurnText || !shownId || queuedIds === '') return;
-    for (const id of queuedIds.split(',')) {
-      const key = `${shownId}\n${id}`;
+    if (!dataSource.getTurnText || queuedKeys === '') return;
+    for (const key of queuedKeys.split(',')) {
+      const [session, id] = key.split('\n');
       if (queuedRead.current.has(key)) continue;
       queuedRead.current.add(key);
-      dataSource.getTurnText(shownId, id).then(
+      dataSource.getTurnText(session, id).then(
         (t) => setQueuedTexts((m) => ({ ...m, [key]: t.prompt })),
         () => {
+          setQueuedTexts((m) => ({ ...m, [key]: null }));
           queuedRead.current.delete(key);
           textTimer.current ??= setTimeout(() => {
             textTimer.current = null;
@@ -582,10 +663,11 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         }
       );
     }
-  }, [dataSource, shownId, queuedIds, textRetry]);
+  }, [dataSource, queuedKeys, textRetry]);
   const queuedRows: QueuedRow[] | undefined = queueView
-    ? queuedAsked.map((t) => ({ id: t.id, key: t.idempotency_key, agent: t.agent_id ?? t.agent, ahead: t.ahead, notBefore: t.not_before, retry: t.origin?.kind === 'retry', prompt: shownId ? queuedTexts[`${shownId}\n${t.id}`] : undefined, byOthers: !!t.origin, origin: turnOrigin(t.origin) }))
+    ? queuedOf(shownId).map((t) => ({ id: t.id, key: t.idempotency_key, agent: t.agent_id ?? t.agent, ahead: t.ahead, notBefore: t.not_before, retry: t.origin?.kind === 'retry', prompt: queuedTexts[`${shownId}\n${t.id}`] ?? undefined, byOthers: !!t.origin, origin: turnOrigin(t.origin) }))
     : undefined;
+  const queuedTold = !dataSource.getTurnText || queuedOf(selectedSessionId).every((t) => queuedTexts[`${selectedSessionId}\n${t.id}`] !== undefined);
   const loading = allSessions === null;
   // A session's title, from the sessions the cockpit holds (GET /sessions).
   // Overview views (the queue) name a turn by this session fact, not by its
@@ -658,9 +740,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // TEXT_EAGER turns and every running one when the list is read (the chat
   // opens at its end), and an older turn when the chat scrolls near it
   // (loadNear). At most TEXT_AT_ONCE reads run at once. Every text already
-  // cached is used, wherever its turn is.
+  // cached is used, wherever its turn is. each hears of every text as it comes.
   const loadTexts = useCallback(
-    async (sessionId: string, rows: Turn[], want?: ReadonlySet<string>): Promise<Record<string, TurnText>> => {
+    async (sessionId: string, rows: Turn[], want?: ReadonlySet<string>, each?: (id: string, text: TurnText) => void): Promise<Record<string, TurnText>> => {
       const load = dataSource.getTurnText?.bind(dataSource);
       const cache = turnTexts.current;
       const out: Record<string, TurnText> = {};
@@ -672,8 +754,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         // brings more text drops the cached copy (TEXT_KINDS).
         const ended = turnOver(t.state);
         const hit = ended ? cache[`${sessionId}\n${t.id}`] : undefined;
-        if (hit) out[t.id] = hit;
-        else if (load && (want ? want.has(t.id) : eager.has(t.id) || !ended)) missing.push({ id: t.id, ended });
+        if (hit) {
+          out[t.id] = hit;
+          each?.(t.id, hit);
+        } else if (load && (want ? want.has(t.id) : eager.has(t.id) || !ended)) missing.push({ id: t.id, ended });
       }
       if (load && missing.length > 0) {
         await inBatches(
@@ -684,6 +768,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
               const drops = textDrops.current;
               const text = await load(sessionId, id);
               out[id] = text;
+              each?.(id, text);
               // Cache only a turn that had ended when the fetch started, so a
               // running turn's text never poisons the ended-turn cache and the
               // final reply is read once the turn ends.
@@ -896,14 +981,14 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // and the turn list: the list's counts, Waiting on and the map all read it.
   const tree = useMemo(() => workTree(sessions, queueView?.ofSession), [sessions, queueView]);
   const liveTurnsRef = useRef<LiveTurns>({});
-  const liveReads = useRef<Set<string>>(new Set());
+  const liveReads = useRef<Map<string, Promise<void>>>(new Map());
   // Read a turn's earlier events once, for a turn the stream joined late.
-  const backfillLive = useRef<(session: string, turn: string) => void>(() => {});
+  const backfillLive = useRef<(session: string, turn: string) => Promise<void>>(async () => {});
   backfillLive.current = (session: string, turn: string) => {
     const key = `${session}/${turn}`;
-    if (liveReads.current.has(key)) return;
-    liveReads.current.add(key);
-    dataSource
+    const running = liveReads.current.get(key);
+    if (running) return running;
+    const read = dataSource
       .getTurn(session, turn)
       .then((d) => {
         if (!d) return;
@@ -912,6 +997,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       })
       .catch((err) => console.warn(`Reading turn ${turn} failed:`, err))
       .finally(() => liveReads.current.delete(key));
+    liveReads.current.set(key, read);
+    return read;
   };
   // A session a run holds open has a running turn: read its last running turn.
   const loadOpenTurns = useRef<(sessions: SessionSummary[]) => void>(() => {});
@@ -1007,21 +1094,26 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         // A turn that ends, records its changes or is applied changes what
         // an apply would write: the bar above the message box reads it again.
         // turn.ended has no session of its own: eventSession reads its job_session.
+        // The preview is read from the click on, so this is for the session
+        // picked as for the one on screen.
         const evSession = eventSession(event, s);
-        if (s && evSession === s.session.id && PREVIEW_KINDS.has(event.kind)) {
-          readPreviewRef.current(s.session.id);
-          // The apply panel holds Apply while the turn finishes; its end frees it.
-          if (event.kind === 'turn.ended') setTurnEnds((n) => n + 1);
-        } else if (
-          // A discard, update (or Merge), close or failed action of the
-          // workspace on screen ended: its job has no session, so it is matched
-          // by the workspace it names.
-          s &&
-          WORKSPACE_KINDS.has(event.kind) &&
-          !!s.session.workspace &&
-          (event as { workspace?: unknown }).workspace === s.session.workspace
-        ) {
-          readPreviewRef.current(s.session.id);
+        for (const id of new Set([selectedSessionRef.current, s?.session.id])) {
+          if (!id) continue;
+          const workspace = allSessionsRef.current?.find((x) => x.id === id)?.workspace;
+          if (evSession === id && PREVIEW_KINDS.has(event.kind)) {
+            readPreviewRef.current(id);
+            // The apply panel holds Apply while the turn finishes; its end frees it.
+            if (event.kind === 'turn.ended' && id === s?.session.id) setTurnEnds((n) => n + 1);
+          } else if (
+            // A discard, update (or Merge), close or failed action of its
+            // workspace ended: its job has no session, so it is matched
+            // by the workspace it names.
+            WORKSPACE_KINDS.has(event.kind) &&
+            !!workspace &&
+            (event as { workspace?: unknown }).workspace === workspace
+          ) {
+            readPreviewRef.current(id);
+          }
         }
         // Every workspace's latest update result, for the apply panel's Merge.
         if (event.kind === 'workspace.updated') {
@@ -1164,9 +1256,14 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     // Keep a session chosen by hand even when it is an asked one off the list
     // (opened from its ask's origin link); only fall back to a person session.
     if (selectedSessionId !== null && sessions.some((s) => s.id === selectedSessionId)) return;
-    const next = openFirst?.id ?? null;
-    if (selectedSessionId === null) setSelectedSessionId(next);
-    else chooseSession(next);
+    if (selectedSessionId === null) {
+      setSelectedSessionId(openFirst?.id ?? null);
+      return;
+    }
+    // The one picked left the list while it opened: what is on screen stays,
+    // the draft being left too.
+    setDraft((d) => (d?.leaving ? { ...d, leaving: false } : d));
+    chooseSession(sessions.some((s) => s.id === shownId) ? shownId : (openFirst?.id ?? null));
   }, [sessions, personSessions, openFirst]);
 
   // A session the cockpit just started is selected as soon as it is listed.
@@ -1178,7 +1275,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const [awaitedTurn, setAwaitedTurn] = useState<{ session: string; turn: string } | null>(null);
   // Each start or send takes a number; a pick of another session or agent
   // takes one too. A reply counts only if no later start, send or pick came
-  // after it, and, for a send, only while its session is still on screen:
+  // after it, and, for a send, only while its session is still the one picked:
   // otherwise a slow reply from a session left behind would take the
   // selection from the turn started where the person is now.
   const sendGenRef = useRef(0);
@@ -1188,7 +1285,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // all, so a late start reply never pulls the person away.
   const awaitTurn = (gen: number, started: Started, from?: string) => {
     if (gen !== sendGenRef.current) return;
-    if (from !== undefined && shownRef.current?.session.id !== from) return;
+    if (from !== undefined && selectedSessionRef.current !== from) return;
     if (from === undefined) setAwaitedSession(started.session);
     setAwaitedTurn(started.turn ? { session: started.session, turn: started.turn } : null);
   };
@@ -1215,13 +1312,13 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
 
   // The New session dialog: closed (null), or open with an agent to preselect.
   const [newSession, setNewSession] = useState<{ agent?: string } | null>(null);
-  // The apply preview of the conversation on screen: what "Apply to my
-  // folder" would write now. Read when the conversation opens, when one of
+  // The apply previews of the session on screen and the one picked: what "Apply to my
+  // folder" would write now. Read when the session is picked, when one of
   // its turns ends, records its changes or is applied, and after an apply.
   // Each read is a job on the runner that may wait up to 30 s, so one read
   // runs at a time per session: asks that come meanwhile make one more read
-  // after it. A reply for a session no longer on screen is dropped.
-  const [preview, setPreview] = useState<{ session: string; p: ApplyPreview | null; error: string | null } | null>(null);
+  // after it. A reply for any other session is dropped.
+  const [previews, setPreviews] = useState<Record<string, PreviewRead>>({});
   const previewReads = useRef(new Map<string, { again: boolean; fresh: boolean }>());
   // Counts the shown session's turn.ended events: an apply refused because the
   // turn was not ready comes back on the next one.
@@ -1258,8 +1355,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         return;
       }
       reads.set(sessionId, { again: false, fresh: false });
-      const done = (next: (cur: typeof preview) => typeof preview) => {
-        if (selectedSessionRef.current === sessionId) setPreview(next);
+      const done = (next: (cur?: PreviewRead) => PreviewRead) => {
+        if (selectedSessionRef.current === sessionId || shownRef.current?.session.id === sessionId)
+          setPreviews((all) => ({ ...all, [sessionId]: next(all[sessionId]) }));
         const st = reads.get(sessionId);
         reads.delete(sessionId);
         if (st?.again) readPreviewRef.current(sessionId, st.fresh);
@@ -1269,7 +1367,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         (err) =>
           done((cur) => ({
             session: sessionId,
-            p: cur?.session === sessionId ? cur.p : null,
+            p: cur?.p ?? null,
             // The turn is not ready: its changes are still coming. No error;
             // what was shown stays, and the turn's turn.ended reads again.
             error: turnNotReady(err) ? null : (err as Error).message,
@@ -1362,7 +1460,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     let active = true;
     dataSource.listAgents().then(
       (list) => active && setSavedAgents(list),
-      () => undefined
+      () => active && setAgentsFailed(true)
     );
     return () => {
       active = false;
@@ -1376,7 +1474,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     let active = true;
     dataSource.listSecrets().then(
       (list) => active && setSecrets(list),
-      () => undefined
+      () => active && setSecretsFailed(true)
     );
     return () => {
       active = false;
@@ -1559,6 +1657,11 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     const setup = restored?.find((u) => u.setup)?.setup;
     return setup ? draftOf(1, setup) : null;
   });
+  // The person picked a session: the draft stays until that one is drawn.
+  const leaveDraft = (to: string) => {
+    setOpens((n) => n + 1);
+    setDraft((d) => (d && to !== shownId ? { ...d, leaving: true } : null));
+  };
   const draftSeq = useRef(draft?.id ?? 0);
   // Every draft made, by its draftKey: one left while its message was still
   // being sent is needed to say what the message was for.
@@ -1574,7 +1677,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     // draft -- and no session -- is ever made from a folder that cannot be
     // used. A listed folder goes by its reference; a typed path goes with the
     // machine picked, whose runner checks it.
-    const workspace = startsWithoutWorkspace(ownWorkspace, req) ? undefined : await dataSource.createWorkspace!(req);
+    const workspace = startsWithoutWorkspace(!!ownWorkspace, req) ? undefined : await dataSource.createWorkspace!(req);
     if (req.machine) rememberMachine(req.machine);
     // Only now that the workspace exists do we make this the newest send and
     // open the draft. Bumping after the refusal above would have stranded any
@@ -1648,8 +1751,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   }, [draft, shown]);
 
   // Everything the conversation and the panel show comes from the session on
-  // screen. While switching, that is still the previous session until the
-  // new one's turns load, so never the newly selected row.
+  // screen.
   const shownRow = shownId === null ? undefined : allSessions?.find((s) => s.id === shownId);
   // Each session's "!" commands from before AgentBus 0.5, oldest first, read
   // when the session is shown. 0.5 writes none: a "!" message goes to the
@@ -1683,7 +1785,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         if (!active) return;
         setCommandsBySession((m) => ({ ...m, [id]: runs.reduce((list, r) => addRun(list, r), m[id] ?? []) }));
       })
-      .catch((err) => console.warn(`Reading the commands of ${id} failed:`, err));
+      .catch((err) => {
+        console.warn(`Reading the commands of ${id} failed:`, err);
+        if (active) setCommandsBySession((m) => ({ ...m, [id]: m[id] ?? [] }));
+      });
     return () => {
       active = false;
     };
@@ -1735,6 +1840,17 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         }),
       ];
     };
+  // Text for the box of a session that has left the screen since: after what
+  // is typed there. A session started from a draft may be named by the draft.
+  const addToBox = useRef<(id: string, text: string) => void>(() => {});
+  addToBox.current = (id, text) => {
+    const k = Object.keys(pendingAlias).find((x) => pendingAlias[x] === id) ?? id;
+    const all = boxes.get(k)?.trim() ? `${boxes.get(k)}\n${text}` : text;
+    boxes.set(k, all);
+    // Its box, if it is on screen again, takes it from here.
+    setPrefill({ session: k, text: all });
+  };
+  const textBack = useCallback((id: string, text: string) => addToBox.current(id, text), []);
   const shownSessionId = shownId;
   const onPending = useCallback(
     (update: PendingUpdate) => {
@@ -1866,66 +1982,87 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // Read the selected session's turns when the selection changes, or on a
   // reload, with the events of the turn that will be selected, so the
   // session, its turns and the open turn change on screen together.
-  const loadedSessionRef = useRef<string | null>(null);
+  // Why the selected session could not be read, in the API's words.
+  const [openError, setOpenError] = useState<string | null>(null);
+  // Each click that opens a session, or reads it again, is one open.
+  const [opens, setOpens] = useState(0);
+  // The last open that SLOW_OPEN_MS have passed for: nothing but the turns and
+  // their text holds its session back any more.
+  const [lateOpen, setLateOpen] = useState(-1);
+  const late = lateOpen === opens;
+  const leavingDraft = !!draft?.leaving;
   useEffect(() => {
+    if (selectedSessionId === null) return;
+    const timer = setTimeout(() => setLateOpen(opens), SLOW_OPEN_MS);
+    return () => clearTimeout(timer);
+  }, [selectedSessionId, opens]);
+  useEffect(() => {
+    setOpenError(null);
     if (selectedSessionId === null) {
-      setShown(null);
-      setSelectedTurnId(null);
+      putOnScreen.current(null);
       return;
     }
     let active = true;
+    let textLimit: ReturnType<typeof setTimeout> | undefined;
     const sessionId = selectedSessionId;
-    streamedRef.current = [];
+    const streamed: CockpitEvent[] = [];
+    streamedRef.current = streamed;
     (async () => {
       const list = await dataSource.getTurns(sessionId);
       if (!active) return;
-      const firstLoad = loadedSessionRef.current === null;
-      const sameSession = loadedSessionRef.current === sessionId;
+      const sameSession = shownRef.current?.session.id === sessionId;
       const prev = selectedTurnRef.current;
-      const kept = sameSession && prev ? list.turns.find((t) => t.id === prev) : undefined;
-      const pick = kept ?? list.turns[0] ?? null;
+      const held = sameSession && prev ? list.turns.find((t) => t.id === prev) : undefined;
+      const pick = held ?? list.turns[0] ?? null;
+      // The turn at work of an open session shows its live line, from its
+      // events so far.
+      const isOpen = !!dataSource.subscribe && allSessionsRef.current?.find((s) => s.id === sessionId)?.open;
+      const atWork = isOpen ? list.turns.find((t) => turnAtWork(t.state)) : undefined;
+      const liveHeld = !!atWork && liveTurnsRef.current[sessionId]?.turn === atWork.id && !liveReads.current.has(`${sessionId}/${atWork.id}`);
+      // Each shown turn's text comes from the single turn. All of it is read
+      // before the turns go on screen, so they show whole; but a session not
+      // on screen waits TEXT_WAIT_MS at most. A text that comes later joins the
+      // turns drawn; the events of the turn picked are then read by its own
+      // effect.
+      const texts: Record<string, TurnText> = {};
       const details: Record<string, TurnDetail> = {};
-      if (pick) {
-        const d = await dataSource.getTurn(sessionId, pick.id);
-        if (!active) return;
-        details[pick.id] = d ?? turnDetail([]);
-      }
-      // Each shown turn's text comes from the single turn; load it before
-      // the turns go on screen, so they show with their prompt and reply.
-      const texts = await loadTexts(sessionId, list.turns);
+      let drawn = false;
+      const reads = Promise.all([
+        loadTexts(sessionId, list.turns, undefined, (id, text) => {
+          texts[id] = text;
+          if (drawn) setShown((cur) => (cur?.session.id === sessionId ? { ...cur, texts: { [id]: text, ...cur.texts } } : cur));
+        }),
+        pick &&
+          dataSource.getTurn(sessionId, pick.id).then(
+            (d) => void (details[pick.id] ??= d ?? turnDetail([])),
+            (err) => {
+              if (sameSession) throw err;
+              console.warn(`Reading turn ${pick.id} failed:`, err);
+            }
+          ),
+        atWork && !liveHeld ? backfillLive.current(sessionId, atWork.id) : undefined,
+      ]);
+      await (sameSession ? reads : Promise.race([reads, new Promise((done) => (textLimit = setTimeout(done, TEXT_WAIT_MS)))]));
+      clearTimeout(textLimit);
       if (!active) return;
-      // Events streamed while the turns were in flight join their turn; one
-      // that changed the list after its cursor reads the list again.
-      const streamed = streamedRef.current ?? [];
-      streamedRef.current = null;
-      const cursor = { store: list.store, seq: list.seq };
+      drawn = true;
       const row = allSessionsRef.current?.find((s) => s.id === sessionId) ?? emptyRow(sessionId);
-      // A reload of the same session keeps the turn objects that did not
-      // change, so it renders only the turns that did.
-      const held = sameSession && shownRef.current?.session.id === sessionId ? shownRef.current.session.turnsList : [];
-      setShown({
-        session: { ...row, turnsList: keepRows(held, list.turns) },
-        cursor,
-        details: mergeIntoDetails(details, streamed.filter((e) => e.session === sessionId)),
-        texts,
-        older: !!list.older,
+      setNext({
+        shown: { session: { ...row, turnsList: list.turns }, cursor: { store: list.store, seq: list.seq }, details: { ...details }, texts, older: !!list.older },
+        turn: pick?.id ?? null,
+        streamed,
       });
-      loadedSessionRef.current = sessionId;
-      // Navigation belongs to the session on screen. A click made in the old
-      // session while this one loaded acted on the old one; this session
-      // opens on its own session panel. Only the first load opens on turn 1.
-      if (!sameSession && !firstLoad) {
-        setLevel('session');
-        setSelectedCallId(null);
-      }
-      setSelectedTurnId(pick?.id ?? null);
-      if (!sameSession) setSelection(null);
-      if (streamed.some((e) => changesTurns(e, sessionId) && !countedIn(cursor, e))) refreshTurns.current(sessionId);
     })().catch((err) => {
-      if (active) console.warn(`Reading session ${sessionId} failed:`, err);
+      if (!active) return;
+      console.warn(`Reading session ${sessionId} failed:`, err);
+      if (isUnauthorized(err)) return;
+      // The reason takes the place of the session on screen.
+      setOpenError((err as Error).message);
+      if (shownRef.current?.session.id !== sessionId) putOnScreen.current(null, true);
     });
     return () => {
       active = false;
+      clearTimeout(textLimit);
     };
   }, [dataSource, selectedSessionId, reloadKey]);
 
@@ -1982,6 +2119,63 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     if (!shown || stopping.size === 0) return;
     for (const t of shown.session.turnsList) if (stopping.has(t.id) && !turnAtWork(t.state)) dropStopping(t.id);
   }, [shown, stopping]);
+  // The archive note at the end of an archived session, read for the one picked.
+  const selectedRow = selectedSessionId === null ? undefined : allSessions?.find((s) => s.id === selectedSessionId);
+  const selectedArchived = !!selectedRow && !!withSaid([selectedRow], settledSaid)[0].archived;
+  const archive = useArchive(dataSource, removes && selectedArchived ? selectedSessionId : null, shownId === selectedSessionId ? null : shownId, `${archiveRev}/${reloadKey}`);
+  const archiveRead = archive(selectedSessionId);
+  // Whether all that draws the picked session whole is read: what the page
+  // reads once, for the first one drawn (the agents and their sign-in, the
+  // queue, what the service can do), and what is the session's own. A read
+  // that failed counts as read. It is waited for until the limit (late), never
+  // longer. The apply preview is not waited for: it may be a job on the
+  // machine, which takes up to 30 s. Its bar has its place kept instead
+  // (barLater).
+  const pageRead =
+    (!dataSource.listAgents || savedAgents !== undefined || agentsFailed) &&
+    (!dataSource.listSecrets || secrets !== undefined || secretsFailed) &&
+    (runners.runners !== undefined || runners.error !== null) &&
+    (!queueView || !!queueView.read) &&
+    (!dataSource.getCommands || settingsMade !== null) &&
+    steers !== undefined;
+  const ownRead =
+    queuedTold &&
+    !commands?.reading(selectedSessionId ?? '') &&
+    (!selectedArchived || removes === false || !dataSource.getArchiveEvents || archiveRead.facts !== undefined || archiveRead.error !== undefined) &&
+    (!dataSource.getCommands || !mayHoldCommands || commandsBySession[selectedSessionId ?? ''] !== undefined);
+  // One on screen already is only brought up to date, and one started from a
+  // draft takes the draft's place.
+  const canDraw = selectedSessionId !== null && (late || shownId === selectedSessionId || pendingAlias[selectedSessionId] !== undefined || ((drawnOnce.current || pageRead) && ownRead));
+  useLayoutEffect(() => {
+    if (selectedSessionId === null) return;
+    if (!next) {
+      // A slow read: what was on screen gives way to the loading line.
+      if (late && shownId !== selectedSessionId && (shownId !== null || leavingDraft)) putOnScreen.current(null);
+      return;
+    }
+    if (!canDraw || next.shown.session.id !== selectedSessionId) return;
+    setNext(null);
+    // Events streamed since the read began join their turn; one that changed
+    // the list after its cursor reads the list again.
+    const { streamed } = next;
+    if (streamedRef.current === streamed) streamedRef.current = null;
+    const { session, cursor, details } = next.shown;
+    // A reload of the same session keeps the turn objects that did not
+    // change, so it renders only the turns that did, the turn picked
+    // meanwhile, and the events read of turns that had ended.
+    const same = shown?.session.id === selectedSessionId ? shown : null;
+    const ended = same?.session.turnsList.filter((t) => turnOver(t.state) && same.details[t.id]).map((t) => [t.id, same.details[t.id]]);
+    putOnScreen.current({
+      ...next,
+      shown: {
+        ...next.shown,
+        session: { ...session, turnsList: keepRows(same?.session.turnsList ?? [], session.turnsList) },
+        details: { ...Object.fromEntries(ended ?? []), ...mergeIntoDetails(details, streamed.filter((e) => e.session === selectedSessionId)) },
+      },
+      turn: same && session.turnsList.some((t) => t.id === selectedTurnId) ? selectedTurnId : next.turn,
+    });
+    if (streamed.some((e) => changesTurns(e, selectedSessionId) && !countedIn(cursor, e))) refreshTurns.current(selectedSessionId);
+  }, [next, canDraw, late, selectedSessionId, shownId, leavingDraft]);
   // The session as the screens see it: its latest row and its turns.
   const sessionView: SessionDetail | null = shown
     ? {
@@ -1990,14 +2184,15 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       }
     : null;
 
-  const archive = useArchive(dataSource, removes && sessionView?.archived ? sessionView.id : null, `${archiveRev}/${reloadKey}`);
-
-  // The conversation on screen's apply preview, read when it opens.
-  const previewSession = sessionView?.id ?? null;
+  // The selected session's apply preview, read as soon as it is picked.
+  const selectedWorkspace = selectedRow?.workspace;
   useEffect(() => {
-    if (previewSession) readPreview(previewSession);
-  }, [previewSession, readPreview]);
-  const shownPreview = preview && preview.session === previewSession ? preview : null;
+    if (selectedSessionId && selectedWorkspace) readPreview(selectedSessionId);
+  }, [selectedSessionId, selectedWorkspace, readPreview]);
+  const previewSession = sessionView?.id ?? null;
+  const shownPreview = previewSession ? previews[previewSession] : undefined;
+  // The preview of a copy is still being read: only a copy has an apply bar.
+  const barLater = !!sessionView?.workspace && placeOf(sessionView) === 'copy' && !!dataSource.getWorkspaceChanges && !shownPreview;
   // The folder names of the shown session's workspace, when it has several:
   // Review lists each folder's files under its name. Read once per workspace.
   const shownWorkspace = sessionView?.sandbox ? sessionView.workspace : undefined;
@@ -2043,12 +2238,14 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     boxes.set(k, u.text);
     // The box on screen takes it from here; one that opens now reads it above.
     setPrefill({ session: k, text: u.text });
+    // Back in a draft being left: it stays.
+    if (draft && k === draftKey(draft.id)) setDraft({ ...draft, leaving: false });
     if (k === (draft ? draftKey(draft.id) : shownId)) return;
     nextSend();
     setAwaitedTurn(null);
     setAwaitedSession(null);
     if (u.session) {
-      setDraft(null);
+      leaveDraft(u.session);
       chooseSession(u.session);
     } else if (u.setup) {
       const made = draftOf(++draftSeq.current, u.setup);
@@ -2180,6 +2377,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const agentsProps = {
     foot,
     agents: savedAgents ?? [],
+    reading: !!dataSource.listAgents && !savedAgents && !agentsFailed,
     onAddAgent: canKeepAgents ? () => setAgentsDialog({}) : undefined,
     onEditAgent: canKeepAgents && dataSource.updateAgent ? (a: SavedAgent) => setAgentsDialog({ edit: a }) : undefined,
     onRemoveAgent: canKeepAgents && dataSource.removeAgent ? removeAgent : undefined,
@@ -2310,13 +2508,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     );
   }
 
-  if (loading) {
-    return (
-      <div id="app" className="app-loading">
-        <Loading />
-      </div>
-    );
-  }
+  // The sessions are not read yet, or one is picked, or the newest is about to
+  // be, and is not read yet.
+  const opening = !sessionView && (loading || selectedSessionId !== null || !!openFirst);
 
   return (
     <FoldersContext.Provider value={folders}>
@@ -2339,15 +2533,15 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         live={dataSource.subscribe ? liveTurns : undefined}
         // A narrow screen shows the Sessions column alone, and every card is
         // a button that opens its conversation, the one open before included.
-        selectedSessionId={draft || (columns.narrow && columns.column === 'sessions') ? null : selectedSessionId}
+        selectedSessionId={(draft && !draft.leaving) || (columns.narrow && columns.column === 'sessions') ? null : selectedSessionId}
         onSelectSession={(sessId) => {
           // The session already on screen, tapped on a narrow screen: only
           // its column opens. A send in it still selects its turn.
-          if (sessId === selectedSessionId && !draft) {
+          if (sessId === selectedSessionId && (!draft || draft.leaving)) {
             columns.forward('convo');
             return;
           }
-          setDraft(null);
+          leaveDraft(sessId);
           nextSend();
           setAwaitedTurn(null);
           setAwaitedSession(null);
@@ -2364,7 +2558,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         }
         onRename={renameSession}
         agents={savedAgents}
-        empty={personSessions.length === 0}
+        empty={!loading && personSessions.length === 0}
         emptyState={
           columns.narrow && noAgentYet
             ? <NextStepHint step={{ kind: 'add-agent' }} onAddAgent={() => setAgentsDialog({})} />
@@ -2397,7 +2591,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           prefill={prefill}
           onPrefillTaken={() => setPrefill(null)}
           onDraftChange={onDraftChange}
-          onSend={sendDraft}
+          onTextBack={textBack}
+          onSend={draft.leaving ? undefined : sendDraft}
           onOpenAgent={canKeepAgents && dataSource.updateAgent ? openAgent : undefined}
           pending={pendingBySession[draftKey(draft.id)] ?? NO_PENDING}
           onCancelQueued={cancelQueued}
@@ -2434,6 +2629,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           again={again}
           offers={offers}
           onDraftChange={onDraftChange}
+          onTextBack={textBack}
           queuedTurn={queuedTurn}
           keyed={!!dataSource.queuedTurn}
           pending={pendingBySession[pendingKey(sessionView.id)] ?? NO_PENDING}
@@ -2469,10 +2665,11 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
                 ? { count: shownPreview.p.count || shownPreview.p.files.length, onReview: openApply }
                 : null
           }
+          barLater={barLater}
           onArchiveSession={archiveSession}
           goesWith={shownGoesWith}
           listsEvery={keysApi && (() => listsEverySession(keysApi))}
-          archive={removes ? archive : undefined}
+          archive={removes ? archive(sessionView.id) : undefined}
           archiveRemoves={dataSource.archiveRemoves ? () => dataSource.archiveRemoves!() : undefined}
           machineName={(id) => runners.runners?.find((r) => r.id === id || r.machine === id)?.name ?? id}
           onExport={exportSession}
@@ -2480,11 +2677,21 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           commands={commandsBySession[sessionView.id]}
           onBack={() => columns.back('convo')}
         />
+      ) : opening ? (
+        <main id="convo">
+          <header id="c-head" className="colhead">
+            <BackButton label="Sessions" onClick={() => columns.back('convo')} />
+          </header>
+          <div id="c-msgs" className="colbody c-empty">
+            {openError === null ? <Loading /> : <ReadError error={openError} onAgain={readAgain} />}
+          </div>
+          {offers}
+        </main>
       ) : (
         <main id="convo">
           <header id="c-head" className="colhead">
             <BackButton label="Sessions" onClick={() => columns.back('convo')} />
-            <div className="colhead-title">{allSessions.length === 0 ? `No ${SESSIONS} yet` : `No ${SESSION} selected`}</div>
+            <div className="colhead-title">{sessions.length === 0 ? `No ${SESSIONS} yet` : `No ${SESSION} selected`}</div>
           </header>
           <div id="c-msgs" className="colbody c-empty">
             {firstStep ? (
@@ -2503,7 +2710,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
               />
             ) : (
               <p className="empty">
-                {allSessions.length === 0
+                {sessions.length === 0
                   ? `${Sessions} show here when an agent runs through ${PRODUCT}.`
                   : `Pick a ${SESSION} from the list.`}
               </p>
@@ -2573,6 +2780,13 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           lastUpdate={sessionView?.workspace ? lastUpdates[sessionView.workspace] ?? null : null}
           folders={reviewFolders}
         />
+      ) : opening ? (
+        // The conversation says it loads; the panel comes with it.
+        <section id="right">
+          <PanelHead up={[]} onClose={closePanel}>
+            {null}
+          </PanelHead>
+        </section>
       ) : (
       <RightPanel
         turn={selectedTurn}

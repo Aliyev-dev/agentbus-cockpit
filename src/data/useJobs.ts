@@ -20,6 +20,8 @@ export interface QueueView {
   // The ons still waiting; null when the service has no list of them, and
   // undefined before the first read.
   ons?: ApiOn[] | null;
+  // The turns and the ons have each been read once, or failed to be.
+  read?: boolean;
   // The last read's failure, in the API's words; null after a good read.
   error: string | null;
   // Read again now (after a click asked for a turn).
@@ -64,6 +66,8 @@ export function useQueue(src: QueueSource | undefined, feed?: ListFeed): QueueVi
   const [turns, setTurns] = useState<ApiTurn[]>([]);
   const [ons, setOns] = useState<ApiOn[] | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  const [turnsRead, setTurnsRead] = useState(false);
+  const [onsRead, setOnsRead] = useState(false);
 
   const readTurns = useMemo(
     () =>
@@ -74,7 +78,9 @@ export function useQueue(src: QueueSource | undefined, feed?: ListFeed): QueueVi
           if (!wanted()) return;
           setTurns(list);
           setError(null);
+          setTurnsRead(true);
         } catch (err) {
+          if (wanted()) setTurnsRead(true);
           // A sign-in that has ended is the connect screen's to say.
           if (wanted() && !isUnauthorized(err)) setError((err as Error).message);
           throw err;
@@ -87,8 +93,12 @@ export function useQueue(src: QueueSource | undefined, feed?: ListFeed): QueueVi
     () =>
       src &&
       (async (wanted: () => boolean) => {
-        const list = src.listOns ? await src.listOns() : null;
-        if (wanted()) setOns(list);
+        try {
+          const list = src.listOns ? await src.listOns() : null;
+          if (wanted()) setOns(list);
+        } finally {
+          if (wanted()) setOnsRead(true);
+        }
       }),
     [src]
   );
@@ -106,5 +116,5 @@ export function useQueue(src: QueueSource | undefined, feed?: ListFeed): QueueVi
     () => (given?.size ? turns.filter((t) => t.state !== 'submitted' || !t.message || !given.has(t.message)) : turns),
     [turns, given]
   );
-  return useMemo(() => (src ? queueView(queued, error, refresh, ons) : undefined), [src, queued, error, refresh, ons]);
+  return useMemo(() => (src ? { ...queueView(queued, error, refresh, ons), read: turnsRead && onsRead } : undefined), [src, queued, error, refresh, ons, turnsRead, onsRead]);
 }
