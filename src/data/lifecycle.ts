@@ -151,7 +151,10 @@ export interface ArchiveRead {
 // session opens; no read is held for any other.
 export function useArchive(source: DataSource, session: string | null, other: string | null, rev: string): (session: string | null) => ArchiveRead {
   const [reads, setReads] = useState<ReadonlyMap<string, ArchiveRead>>(new Map());
-  useEffect(() => setReads((m) => new Map([...m].filter(([id]) => id === session || id === other))), [session, other]);
+  useEffect(() => {
+    const goes = (id: string) => id !== session && id !== other;
+    setReads((m) => ([...m.keys()].some(goes) ? new Map([...m].filter(([id]) => !goes(id))) : m));
+  }, [session, other]);
   useEffect(() => {
     if (session === null || !source.getArchiveEvents) return;
     let live = true;

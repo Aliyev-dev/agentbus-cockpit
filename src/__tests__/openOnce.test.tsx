@@ -453,6 +453,33 @@ describe('a session is drawn once as it opens', () => {
     expect(await drawings(c, () => click(c.querySelector('#convo .form-error button')))).toEqual(['Loading', LONG_ONE]);
   });
 
+  it('Read again waits as a first open does: drawn once, with its archive note', async () => {
+    const svc = openService();
+    const get = svc.get;
+    let down = true;
+    svc.get = (p, q) => (down && turnsOf('old')(p, q) ? [500, { error: 'the store is busy' }] : get(p, q));
+    const g = gate((p, q) => p === '/api/v0/sessions/old/events' && !q.get('turn'));
+    const { c } = await open(svc, g.lag);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await drawings(c, () => pick(c, 'old'));
+    await pass(SLOW_OPEN_MS);
+    down = false;
+    expect(await drawings(c, () => click(c.querySelector('#convo .form-error button')))).toEqual(['Loading']);
+    expect(await drawings(c, g.letGo)).toEqual([OLD]);
+  });
+
+  it('a draft that gave way at the limit starts no second wait', async () => {
+    const setup = { draft: 'd1', req: { agent: 'a_builder', folder: '/w/app' } };
+    const g = gate(turnsOf('old'));
+    const never = new Promise<void>(() => {});
+    const { c } = await open(undefined, (p, q) => (p === '/api/v0/sessions/old/events' && !q.get('turn') ? never : g.lag(p, q)), {
+      restored: [{ id: 'u1', title: 'a new session', text: 'hello', setup }],
+    });
+    await drawings(c, () => pick(c, 'old'));
+    expect(await drawings(c, () => pass(SLOW_OPEN_MS))).toEqual(['Loading']);
+    expect(await drawings(c, g.letGo)).toEqual([OLD.replace(' | archive note', '')]);
+  });
+
   it('from the list of a narrow screen, the session left is not shown again', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === NARROW_QUERY, addEventListener() {}, removeEventListener() {} }));
     const { c } = await open();

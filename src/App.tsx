@@ -460,14 +460,20 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     if (!shownId) selectSessionLevel();
     if (sessionId === selectedSessionRef.current) {
       // It could not be read: read it again.
-      if (openError !== null) setReloadKey((k) => k + 1);
+      if (openError !== null) readAgain();
       return;
     }
     // On a page of its own, or a narrow screen's list, no conversation is
     // seen: there is none to keep.
     if (sessionId !== shownId && (pageShown || (columns.narrow && columns.column === 'sessions'))) putOnScreen.current(null);
     setNext(null);
+    setOpenError(null);
+    setOpens((n) => n + 1);
     setSelectedSessionId(sessionId);
+  };
+  const readAgain = () => {
+    setOpens((n) => n + 1);
+    setReloadKey((k) => k + 1);
   };
   // The one place the session on screen changes to another (or to none: null).
   // The header, the chat and the panel change in one drawing, and what belongs
@@ -1652,7 +1658,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     return setup ? draftOf(1, setup) : null;
   });
   // The person picked a session: the draft stays until that one is drawn.
-  const leaveDraft = (to: string) => setDraft((d) => (d && to !== shownId ? { ...d, leaving: true } : null));
+  const leaveDraft = (to: string) => {
+    setOpens((n) => n + 1);
+    setDraft((d) => (d && to !== shownId ? { ...d, leaving: true } : null));
+  };
   const draftSeq = useRef(draft?.id ?? 0);
   // Every draft made, by its draftKey: one left while its message was still
   // being sent is needed to say what the message was for.
@@ -1975,19 +1984,18 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // session, its turns and the open turn change on screen together.
   // Why the selected session could not be read, in the API's words.
   const [openError, setOpenError] = useState<string | null>(null);
-  // SLOW_OPEN_MS have passed since the click: nothing but the turns and their
-  // text holds the session back any more.
-  const [lateId, setLateId] = useState<string | null>(null);
-  const late = lateId !== null && lateId === selectedSessionId;
+  // Each click that opens a session, or reads it again, is one open.
+  const [opens, setOpens] = useState(0);
+  // The last open that SLOW_OPEN_MS have passed for: nothing but the turns and
+  // their text holds its session back any more.
+  const [lateOpen, setLateOpen] = useState(-1);
+  const late = lateOpen === opens;
   const leavingDraft = !!draft?.leaving;
   useEffect(() => {
     if (selectedSessionId === null) return;
-    const timer = setTimeout(() => setLateId(selectedSessionId), SLOW_OPEN_MS);
-    return () => {
-      clearTimeout(timer);
-      setLateId(null);
-    };
-  }, [selectedSessionId, leavingDraft]);
+    const timer = setTimeout(() => setLateOpen(opens), SLOW_OPEN_MS);
+    return () => clearTimeout(timer);
+  }, [selectedSessionId, opens]);
   useEffect(() => {
     setOpenError(null);
     if (selectedSessionId === null) {
@@ -1995,6 +2003,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       return;
     }
     let active = true;
+    let textLimit: ReturnType<typeof setTimeout> | undefined;
     const sessionId = selectedSessionId;
     const streamed: CockpitEvent[] = [];
     streamedRef.current = streamed;
@@ -2020,8 +2029,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       let drawn = false;
       const reads = Promise.all([
         loadTexts(sessionId, list.turns, undefined, (id, text) => {
-          if (!drawn) texts[id] = text;
-          else setShown((cur) => (cur?.session.id === sessionId ? { ...cur, texts: { [id]: text, ...cur.texts } } : cur));
+          texts[id] = text;
+          if (drawn) setShown((cur) => (cur?.session.id === sessionId ? { ...cur, texts: { [id]: text, ...cur.texts } } : cur));
         }),
         pick &&
           dataSource.getTurn(sessionId, pick.id).then(
@@ -2033,7 +2042,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           ),
         atWork && !liveHeld ? backfillLive.current(sessionId, atWork.id) : undefined,
       ]);
-      await (sameSession ? reads : Promise.race([reads, new Promise((done) => setTimeout(done, TEXT_WAIT_MS))]));
+      await (sameSession ? reads : Promise.race([reads, new Promise((done) => (textLimit = setTimeout(done, TEXT_WAIT_MS)))]));
+      clearTimeout(textLimit);
       if (!active) return;
       drawn = true;
       const row = allSessionsRef.current?.find((s) => s.id === sessionId) ?? emptyRow(sessionId);
@@ -2052,6 +2062,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     });
     return () => {
       active = false;
+      clearTimeout(textLimit);
     };
   }, [dataSource, selectedSessionId, reloadKey]);
 
@@ -2672,7 +2683,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
             <BackButton label="Sessions" onClick={() => columns.back('convo')} />
           </header>
           <div id="c-msgs" className="colbody c-empty">
-            {openError === null ? <Loading /> : <ReadError error={openError} onAgain={() => setReloadKey((k) => k + 1)} />}
+            {openError === null ? <Loading /> : <ReadError error={openError} onAgain={readAgain} />}
           </div>
           {offers}
         </main>
